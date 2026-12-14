@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Classroom Live Whiteboard | クラスライブホワイトボード</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+JP:wght@400;500;700;800&display=swap');
+
+    :root {
+      --bg-app: #f1f5f9;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f8fafc;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --border-soft: #cbd5e1;
+      --accent: #4f46e5;
+      --accent-hover: #4338ca;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-app: #0f172a;
+        --bg-surface: #1e293b;
+        --bg-subtle: #0f172a;
+        --text-main: #f8fafc;
+        --text-muted: #94a3b8;
+        --border-soft: #334155;
+        --accent: #6366f1;
+        --accent-hover: #4f46e5;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      font-family: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+      overscroll-behavior: none;
+    }
+
+    /* Prevent iPad Safari scrolling, zooming, and pull-to-refresh while writing */
+    .drawing-surface {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      cursor: crosshair;
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .board-blank {
+      background-color: #ffffff;
+    }
+
+    .board-lined {
+      background-color: #ffffff;
+      background-image: repeating-linear-gradient(
+        to bottom,
+        transparent,
+        transparent 39px,
+        rgba(148, 163, 184, 0.36) 39px,
+        rgba(148, 163, 184, 0.36) 40px
+      );
+      background-position: 0 12px;
+    }
+
+    .board-grid {
+      background-color: #ffffff;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.25) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+
+    .surface-card {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+    }
+
+    .subtle-panel {
+      background-color: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+    }
+
+    .btn-primary {
+      background-color: var(--accent);
+      color: #ffffff;
+      transition: transform 120ms ease, background-color 150ms ease, box-shadow 150ms ease;
+      box-shadow: 0 2px 10px rgba(79, 70, 229, 0.28);
+    }
+
+    .btn-primary:hover {
+      background-color: var(--accent-hover);
+    }
+
+    .btn-primary:active {
+      transform: scale(0.98);
+    }
+
+    .btn-tool {
+      transition: transform 120ms ease, background-color 150ms ease, border-color 150ms ease;
+    }
+
+    .btn-tool:active {
+      transform: scale(0.96);
+    }
+
+    .qr-box img,
+    .qr-box canvas {
+      display: block;
+      margin: 0 auto;
+      max-width: 100%;
+      height: auto !important;
+    }
+
+    .dropzone-active {
+      border-color: #4f46e5 !important;
+      background-color: rgba(79, 70, 229, 0.08) !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ==================== TOP NAVIGATION BAR ==================== -->
+  <header class="surface-card sticky top-0 z-30 px-3 sm:px-5 py-2.5 shadow-sm">
+    <div class="max-w-[1460px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-extrabold text-base shrink-0 shadow-sm" aria-hidden="true">
+          板
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-sm sm:text-base font-extrabold tracking-tight truncate">
+              Classroom Live Whiteboard <span class="font-medium text-slate-500 dark:text-slate-400 hidden md:inline">/ クラスライブホワイトボード</span>
+            </h1>
+            <span id="sync-status-badge" class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300/70 dark:border-amber-700/70">
+              <span id="sync-status-dot" class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+              <span id="sync-status-text">接続確認中...</span>
+            </span>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 truncate">
+            Room: <strong id="header-room-code" class="font-mono text-slate-800 dark:text-slate-200">METRO-2A</strong>
+            <span class="mx-1.5">•</span>
+            <span id="header-mode-label">Step 1: 授業・問題準備 / Lesson Setup</span>
+          </p>
+        </div>
+      </div>
+
+      <!-- Mode Switcher & Testing Buttons -->
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <button id="nav-teacher-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 text-white">
+          教員画面 / Teacher
+        </button>
+        <button id="nav-student-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700">
+          生徒画面 / Student
+        </button>
+        <button id="nav-open-student-tab-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border border-slate-300 dark:border-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" title="Open Student View in a new tab">
+          ＋ 生徒プレビュー / Student Tab
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Notification Banner (Replaces alert/confirm) -->
+  <div id="toast-banner" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] px-4 py-3 rounded-2xl shadow-xl border border-indigo-500/30 bg-slate-900 text-white text-xs sm:text-sm font-semibold flex items-center justify-between gap-3" role="status" aria-live="polite">
+    <span id="toast-message"></span>
+    <button id="toast-close-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs shrink-0">閉じる</button>
+  </div>
+
+  <!-- Main Content Area -->
+  <main class="flex-1 max-w-[1460px] w-full mx-auto p-3 sm:p-5 flex flex-col gap-4">
+
+    <!-- ==================== TEACHER STEP 1: LESSON & QUESTION / SLIDE SETUP ==================== -->
+    <section id="teacher-setup-view" class="flex-1 flex flex-col gap-4">
+
+      <!-- Setup Header & Start Session CTA -->
+      <div class="surface-card rounded-3xl p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-xs font-extrabold">STEP 1 / 2</span>
+            <h2 class="text-lg sm:text-xl font-extrabold">授業・問題セットアップ / Lesson &amp; Question Setup</h2>
+          </div>
+          <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            問題・Googleスライド・HTMLコード・画像を準備します。「授業を開始してQR表示」を押すと、<strong>1枚目が自動で生徒のiPadに配信</strong>されます。
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5">
+          <!-- Room Code Input -->
+          <div class="flex items-center gap-1.5 subtle-panel rounded-2xl px-3 py-2">
+            <label for="setup-room-input" class="text-xs font-bold text-slate-500 dark:text-slate-400 shrink-0">Room:</label>
+            <input
+              id="setup-room-input"
+              type="text"
+              maxlength="20"
+              value="METRO-2A"
+              class="w-28 sm:w-32 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-mono font-bold uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <button id="setup-regen-room-btn" type="button" class="btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700" title="Randomize room code">
+              🎲 ランダム
+            </button>
+          </div>
+
+          <!-- Primary Launch Button -->
+          <button id="launch-classroom-btn" type="button" class="btn-primary px-5 py-3.5 rounded-2xl text-sm sm:text-base font-extrabold flex items-center gap-2">
+            <span>🚀 Start Session &amp; Show QR Code (Auto-Send #1) / 授業を開始してQR表示</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Setup Two-Column Grid: Left 4-Type Builder + Right Prepared Queue -->
+      <div class="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-4 items-start">
+
+        <!-- Left: 4-Type Content Builder -->
+        <div class="surface-card rounded-3xl p-4 sm:p-5 shadow-sm flex flex-col gap-4">
+          <div class="flex items-center justify-between gap-2">
+            <h3 id="builder-heading" class="text-base font-extrabold">問題・スライドを追加 / Add Content</h3>
+            <button id="cancel-edit-btn" type="button" class="hidden btn-tool px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-700">
+              編集キャンセル / Cancel Edit
+            </button>
+          </div>
+
+          <!-- 4 Builder Tabs -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl subtle-panel" role="tablist">
+            <button id="tab-add-text" type="button" role="tab" aria-selected="true" class="builder-tab btn-tool py-2.5 px-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-xs">
+              📝 テキスト問題
+            </button>
+            <button id="tab-add-gslide" type="button" role="tab" aria-selected="false" class="builder-tab btn-tool py-2.5 px-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800">
+              📊 Googleスライド
+            </button>
+            <button id="tab-add-html" type="button" role="tab" aria-selected="false" class="builder-tab btn-tool py-2.5 px-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800">
+              💻 HTMLコード
+            </button>
+            <button id="tab-add-image" type="button" role="tab" aria-selected="false" class="builder-tab btn-tool py-2.5 px-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800">
+              🖼️ 画像アップロード
+            </button>
+          </div>
+
+          <!-- Panel A: Text Question -->
+          <form id="add-text-form" class="space-y-3.5">
+            <div>
+              <label for="new-q-prompt" class="block text-xs font-bold mb-1.5">
+                問題文 / Question Prompt <span class="text-rose-600">*</span>
+              </label>
+              <textarea
+                id="new-q-prompt"
+                rows="3"
+                required
+                maxlength="400"
+                placeholder="例: Q3. What kind of music may tourists hear at the next station?"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              ></textarea>
+            </div>
+            <div>
+              <label for="new-q-hint" class="block text-xs font-bold mb-1.5">
+                生徒向けヒント (任意) / Student Hint
+              </label>
+              <input
+                id="new-q-hint"
+                type="text"
+                maxlength="220"
+                placeholder="例: Hint: They may hear ___ or ___ music."
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label for="new-q-teacher-note" class="block text-xs font-bold mb-1.5 text-amber-700 dark:text-amber-300">
+                🔒 教員用解答メモ (生徒には送信されません) / Teacher-Only Answer Note
+              </label>
+              <input
+                id="new-q-teacher-note"
+                type="text"
+                maxlength="260"
+                placeholder="例: Answer: They may hear classical or Latin music. (p.28 L.6)"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/40 dark:bg-amber-950/20 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+            <button id="submit-text-btn" type="submit" class="btn-primary w-full py-3 rounded-xl text-sm font-extrabold">
+              ＋ キューに追加 / Add Text Question
+            </button>
+          </form>
+
+          <!-- Panel B: Google Slides URL -->
+          <form id="add-gslide-form" class="hidden space-y-3.5">
+            <div class="rounded-2xl p-3 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-900 dark:text-indigo-200 leading-relaxed">
+              <strong>💡 共有設定 / Sharing Tip:</strong> Googleスライドの共有を<strong>「リンクを知っている全員（閲覧者）」</strong>にするか、<strong>「ウェブに公開」</strong>にしてURLを貼り付けてください。生徒画面では下部バーが非表示になり、操作ロックがかかります。
+            </div>
+            <div>
+              <label for="gslide-url-input" class="block text-xs font-bold mb-1.5">
+                GoogleスライドのURL / Google Slides URL <span class="text-rose-600">*</span>
+              </label>
+              <input
+                id="gslide-url-input"
+                type="url"
+                required
+                placeholder="https://docs.google.com/presentation/d/1abc.../edit"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label for="gslide-title-input" class="block text-xs font-bold mb-1.5">
+                タイトルラベル (任意) / Title Label
+              </label>
+              <input
+                id="gslide-title-input"
+                type="text"
+                maxlength="80"
+                placeholder="例: Musicians of the Metro Slide"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <!-- Import Slide Range -->
+            <div id="gslide-range-box" class="subtle-panel rounded-2xl p-3 space-y-2">
+              <label class="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                <input id="gslide-range-toggle" type="checkbox" class="w-4 h-4 rounded accent-indigo-600" />
+                <span>スライド範囲を一括インポート / Import Slide Range (1枚ずつキュー化)</span>
+              </label>
+              <div id="gslide-range-fields" class="hidden flex items-center gap-2 pt-1">
+                <span class="text-xs font-semibold text-slate-500">From Slide</span>
+                <input id="gslide-range-start" type="number" min="1" max="60" value="1" class="w-16 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-center" />
+                <span class="text-xs font-semibold text-slate-500">To</span>
+                <input id="gslide-range-end" type="number" min="1" max="60" value="4" class="w-16 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-center" />
+                <span class="text-xs text-slate-500">（各スライドを個別カードとして追加）</span>
+              </div>
+            </div>
+
+            <button id="submit-gslide-btn" type="submit" class="btn-primary w-full py-3 rounded-xl text-sm font-extrabold">
+              ＋ Googleスライドを追加 / Import Google Slides
+            </button>
+          </form>
+
+          <!-- Panel C: Paste HTML Code (from Google Sites Embed Code / Apps Script) -->
+          <form id="add-html-form" class="hidden space-y-3.5">
+            <div class="rounded-2xl p-3 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs text-purple-900 dark:text-purple-200 leading-relaxed">
+              <strong>💻 Googleサイトからの取り込み方法:</strong> Googleサイト編集画面で埋め込みブロックの<strong>「編集（鉛筆マーク）→ 埋め込みコード」</strong>をコピーして貼り付けてください。教員画面では解答ボタンをそのまま操作でき、生徒画面では自動で解答表示を隠せます。
+            </div>
+            <div>
+              <label for="html-title-input" class="block text-xs font-bold mb-1.5">
+                タイトル / Widget Title <span class="text-rose-600">*</span>
+              </label>
+              <input
+                id="html-title-input"
+                type="text"
+                required
+                maxlength="80"
+                placeholder="例: Section 2A Interactive Quiz"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label for="html-code-input" class="block text-xs font-bold mb-1.5">
+                HTML / CSS / JS コード / Paste HTML Code <span class="text-rose-600">*</span>
+              </label>
+              <textarea
+                id="html-code-input"
+                rows="5"
+                required
+                placeholder="<div>ここにGoogleサイトの埋め込みコードを貼り付け...</div>"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              ></textarea>
+            </div>
+            <div class="subtle-panel rounded-2xl p-3 space-y-2">
+              <label class="flex items-start gap-2.5 text-xs font-bold cursor-pointer">
+                <input id="html-hide-answers-check" type="checkbox" checked class="w-4 h-4 mt-0.5 rounded accent-indigo-600" />
+                <span>
+                  生徒iPadで解答要素を隠す / Hide answer elements on student iPads
+                  <span class="block font-normal text-slate-500 dark:text-slate-400">
+                    （<code>.answer, .solution, [data-answer], #answer, .teacher-only</code> を非表示にし、<code>.reveal-btn</code> 等を無効化）
+                  </span>
+                </span>
+              </label>
+              <label class="flex items-start gap-2.5 text-xs font-bold cursor-pointer">
+                <input id="html-lock-touch-check" type="checkbox" class="w-4 h-4 mt-0.5 rounded accent-indigo-600" />
+                <span>
+                  生徒iPadでタッチ・クリック操作をロックする / Lock touch/clicks on student iPads
+                </span>
+              </label>
+            </div>
+            <button id="submit-html-btn" type="submit" class="btn-primary w-full py-3 rounded-xl text-sm font-extrabold">
+              ＋ HTMLコードを追加 / Add HTML Widget
+            </button>
+          </form>
+
+          <!-- Panel D: Slide Image Upload -->
+          <div id="add-image-panel" class="hidden space-y-3.5">
+            <div
+              id="image-dropzone"
+              class="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-600 p-6 text-center cursor-pointer hover:border-indigo-500 transition-colors subtle-panel"
+            >
+              <div class="text-3xl mb-2">🖼️</div>
+              <p class="text-sm font-bold mb-1">PNG / JPG スライド画像をドロップ、またはタップして選択</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400">
+                複数枚まとめて追加可能（最大幅1200px・JPEG圧縮でFirebaseに高速保存）
+              </p>
+              <input id="slide-image-input" type="file" accept="image/png,image/jpeg,image/webp" multiple class="hidden" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Prepared Lesson Queue -->
+        <div class="surface-card rounded-3xl p-4 sm:p-5 shadow-sm flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <h3 class="text-base font-extrabold">授業キュー / Prepared Queue</h3>
+              <span id="setup-queue-count" class="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-xs font-extrabold">0</span>
+            </div>
+            <button id="clear-queue-btn" type="button" class="btn-tool px-2.5 py-1 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50">
+              すべて削除
+            </button>
+          </div>
+
+          <div id="setup-queue-list" class="flex flex-col gap-2.5 max-h-[540px] overflow-y-auto pr-1"></div>
+
+          <div id="setup-queue-empty" class="hidden rounded-2xl p-6 text-center subtle-panel">
+            <p class="text-sm font-bold text-slate-500 dark:text-slate-400">問題・スライドはまだありません</p>
+            <p class="text-xs text-slate-400 mt-1">左のフォームから追加してから授業を開始してください。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TEACHER STEP 2: LIVE MONITOR & QR SCREEN ==================== -->
+    <section id="teacher-live-view" class="hidden flex-1 flex flex-col gap-4">
+
+      <!-- Top Live Slide / Question Controller -->
+      <div class="surface-card rounded-3xl p-3.5 sm:p-4 shadow-sm flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button id="back-to-setup-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700">
+              ← Edit Questions / 問題編集
+            </button>
+            <span class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-extrabold">スライド・問題操作</span>
+            <div id="live-broadcast-pill" class="hidden inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-700/70">
+              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span id="live-broadcast-text">生徒画面に配信中</span>
+            </div>
+          </div>
+
+          <!-- Teacher-Only Slide Navigation & Overlay Controls -->
+          <div class="flex items-center gap-2 flex-wrap">
+            <button id="live-prev-btn" type="button" class="btn-tool px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+              ◀ Prev
+            </button>
+            <button id="live-next-btn" type="button" class="btn-tool px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+              Next ▶
+            </button>
+            <button id="live-reopen-btn" type="button" class="btn-primary px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold">
+              📣 Re-open Overlay on iPads
+            </button>
+            <button id="live-clear-overlay-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800">
+              Clear Overlay
+            </button>
+          </div>
+        </div>
+
+        <!-- Queue Number Selector Pills -->
+        <div id="live-queue-pills" class="flex items-center gap-1.5 overflow-x-auto pb-1"></div>
+
+        <!-- Interactive Teacher Preview Box (Teacher CAN click/interact inside) -->
+        <div id="teacher-preview-panel" class="subtle-panel rounded-2xl p-3 sm:p-4 flex flex-col gap-2.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 min-w-0">
+              <span id="teacher-preview-badge" class="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-xs font-extrabold shrink-0">TEXT</span>
+              <h3 id="teacher-preview-title" class="text-sm sm:text-base font-extrabold truncate"></h3>
+            </div>
+            <button id="toggle-teacher-preview-btn" type="button" class="btn-tool px-2.5 py-1 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800">
+              プレビューを隠す
+            </button>
+          </div>
+
+          <div id="teacher-preview-body" class="space-y-2.5">
+            <!-- Text Preview -->
+            <div id="t-prev-text-box" class="hidden space-y-2">
+              <p id="t-prev-prompt" class="text-base sm:text-lg font-extrabold"></p>
+              <p id="t-prev-hint" class="hidden text-xs sm:text-sm text-slate-600 dark:text-slate-300"></p>
+              <div id="t-prev-note-box" class="hidden rounded-xl px-3.5 py-2 bg-amber-100/80 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-200">
+                🔒 <span id="t-prev-note-text"></span>
+              </div>
+            </div>
+
+            <!-- Google Slide Interactive Teacher Preview -->
+            <div id="t-prev-gslide-box" class="hidden">
+              <div class="w-full max-w-3xl mx-auto aspect-video rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-black">
+                <iframe id="t-prev-gslide-iframe" class="w-full h-full border-0" allowfullscreen="true"></iframe>
+              </div>
+            </div>
+
+            <!-- HTML Widget Interactive Teacher Preview (Full answers & buttons intact!) -->
+            <div id="t-prev-html-box" class="hidden">
+              <div class="w-full max-w-3xl mx-auto rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-white">
+                <iframe id="t-prev-html-iframe" sandbox="allow-scripts allow-forms allow-same-origin" class="w-full h-[260px] border-0"></iframe>
+              </div>
+            </div>
+
+            <!-- Image Preview -->
+            <div id="t-prev-image-box" class="hidden">
+              <div class="w-full max-w-2xl mx-auto rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-white flex justify-center">
+                <img id="t-prev-image-el" alt="Teacher slide preview" class="max-h-[240px] object-contain" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Split Main Monitor: Left Collapsible QR Code + Right Live Student Whiteboards Grid -->
+      <div class="flex-1 grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-4 items-start">
+
+        <!-- Left QR Code Panel -->
+        <aside class="surface-card rounded-3xl p-4 shadow-sm flex flex-col gap-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm sm:text-base font-extrabold">生徒参加用 QRコード</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Scan on student iPad</p>
+            </div>
+            <button id="toggle-qr-collapse-btn" type="button" class="btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800">
+              折りたたむ
+            </button>
+          </div>
+
+          <div id="qr-panel-body" class="flex flex-col gap-3">
+            <div class="bg-white p-3.5 rounded-2xl border-2 border-slate-200 flex flex-col items-center justify-center gap-2.5">
+              <div id="teacher-qrcode" class="qr-box w-[196px] h-[196px] flex items-center justify-center"></div>
+              <button id="enlarge-qr-btn" type="button" class="btn-tool w-full py-2 px-3 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white">
+                🔍 Enlarge QR / 拡大
+              </button>
+            </div>
+
+            <div class="subtle-panel rounded-2xl p-3 space-y-2">
+              <div class="flex items-center justify-between text-xs font-bold">
+                <span class="text-slate-500 dark:text-slate-400">Room Code</span>
+                <span id="live-room-display" class="font-mono text-sm text-indigo-600 dark:text-indigo-400">METRO-2A</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 pt-1">
+                <div class="rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2 text-center">
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400">参加中 / Joined</p>
+                  <p id="qr-joined-count" class="text-lg font-extrabold text-indigo-600 dark:text-indigo-400">0</p>
+                </div>
+                <div class="rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2 text-center">
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400">提出済 / Sent</p>
+                  <p id="qr-submission-count" class="text-lg font-extrabold text-emerald-600 dark:text-emerald-400">0</p>
+                </div>
+              </div>
+            </div>
+
+            <button id="copy-student-link-btn" type="button" class="btn-tool w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold border border-indigo-300 dark:border-indigo-700 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 dark:text-indigo-300">
+              📋 Copy Student Link / リンクコピー
+            </button>
+            <button id="qr-open-student-tab-btn" type="button" class="btn-tool w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+              📱 Open Student Tab / 生徒画面を開く
+            </button>
+          </div>
+        </aside>
+
+        <!-- Right Submitted Student Whiteboards Grid -->
+        <div class="flex flex-col gap-3.5 min-w-0">
+          <div class="surface-card rounded-2xl p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
+            <div class="flex items-center gap-2.5">
+              <span class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-extrabold">回答一覧</span>
+              <p class="text-sm sm:text-base font-extrabold">
+                提出ホワイトボード: <span id="teacher-count-label" class="text-indigo-600 dark:text-indigo-400">0件</span>
+              </p>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+              <button id="toggle-names-btn" type="button" aria-pressed="false" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800">
+                名前を隠す / Hide Names
+              </button>
+              <button id="add-demo-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-indigo-300 dark:border-indigo-700 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                ＋ Add Demo Student Answer
+              </button>
+              <button id="clear-all-answers-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white">
+                Clear All Answers
+              </button>
+            </div>
+          </div>
+
+          <!-- Empty State -->
+          <div id="teacher-empty-state" class="surface-card rounded-3xl p-8 sm:p-12 text-center shadow-sm">
+            <div class="w-14 h-14 mx-auto mb-3 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-2xl">
+              📱
+            </div>
+            <h3 class="text-base sm:text-lg font-extrabold mb-1">生徒からの回答を待っています</h3>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mb-4">
+              左のQRコードを生徒のiPadで読み取り、名前を入力すると自動的に1枚目のスライド／問題が表示され、回答がここに届きます。
+            </p>
+            <button id="empty-demo-btn" type="button" class="btn-primary px-5 py-2.5 rounded-2xl text-sm font-bold">
+              ＋ Add Demo Student Answer
+            </button>
+          </div>
+
+          <!-- Answers Grid -->
+          <div id="teacher-answers-grid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== STUDENT iPAD VIEW ==================== -->
+    <section id="student-view" class="hidden flex-1 flex flex-col gap-3">
+
+      <!-- Step A: Student Name & Seat Registration -->
+      <div id="student-login-card" class="my-auto py-4">
+        <div class="max-w-md mx-auto surface-card rounded-3xl p-6 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <span class="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 text-xs font-extrabold border border-indigo-200 dark:border-indigo-800">
+              生徒用ホワイトボード / Student
+            </span>
+            <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-mono text-xs font-bold">
+              Room: <span id="login-room-badge">METRO-2A</span>
+            </span>
+          </div>
+
+          <h2 class="text-xl font-extrabold mb-1">名前を入れて参加しよう</h2>
+          <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mb-5">
+            Enter your name to join the classroom. Your name is saved on this iPad.
+          </p>
+
+          <form id="student-login-form" class="space-y-4">
+            <div>
+              <label for="student-name-input" class="block text-xs font-bold mb-1.5">
+                名前 / Name <span class="text-rose-600">*</span>
+              </label>
+              <input
+                id="student-name-input"
+                type="text"
+                required
+                maxlength="36"
+                placeholder="例: 佐藤 健太 / Kenta"
+                class="w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label for="student-number-input" class="block text-xs font-bold mb-1.5">
+                組・出席番号 / Class &amp; Seat <span class="text-slate-400 font-normal">(任意 / Optional)</span>
+              </label>
+              <input
+                id="student-number-input"
+                type="text"
+                maxlength="14"
+                placeholder="例: 1A-12"
+                class="w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <button type="submit" class="btn-primary w-full py-3.5 px-4 rounded-2xl text-base font-extrabold">
+              参加する / Join Classroom
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Step B: Student Active Whiteboard -->
+      <div id="student-board-area" class="hidden flex-1 flex flex-col gap-2.5">
+
+        <!-- Slim Top Minimized Bar ("Show Slide / Question ▾") -->
+        <button
+          id="student-prompt-banner"
+          type="button"
+          class="hidden w-full text-left rounded-2xl px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm flex items-center justify-between gap-3 transition-colors"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span id="student-pill-badge" class="px-2 py-0.5 rounded-md bg-white/20 text-xs font-extrabold shrink-0">Slide 1</span>
+            <p id="student-prompt-text" class="text-sm font-bold truncate"></p>
+          </div>
+          <span class="px-3 py-1.5 rounded-xl bg-white text-indigo-700 text-xs font-extrabold shrink-0 shadow-xs">
+            Show Slide / Question ▾
+          </span>
+        </button>
+
+        <!-- Student Identity Bar -->
+        <div class="surface-card rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2.5 py-0.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">生徒</span>
+            <span id="student-active-name" class="text-sm sm:text-base font-extrabold"></span>
+            <span id="student-active-number" class="text-xs text-slate-500 dark:text-slate-400"></span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="stylus-indicator" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">
+              Apple Pencil / タッチ対応
+            </span>
+            <button id="student-change-name-btn" type="button" class="btn-tool px-2.5 py-1 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800">
+              名前変更
+            </button>
+          </div>
+        </div>
+
+        <!-- Drawing Toolbar: Pen, Highlighter, Eraser, 5 Colors, 3 Sizes, Background Switcher, Undo, Clear -->
+        <div class="surface-card rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+          <!-- Tools -->
+          <div class="flex items-center gap-1.5">
+            <button id="tool-pen-btn" type="button" aria-pressed="true" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 text-white">
+              ✏️ ペン
+            </button>
+            <button id="tool-highlighter-btn" type="button" aria-pressed="false" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800">
+              🖍️ マーカー
+            </button>
+            <button id="tool-eraser-btn" type="button" aria-pressed="false" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800">
+              🧽 消しゴム
+            </button>
+          </div>
+
+          <!-- 5 Ink Colors -->
+          <div class="flex items-center gap-2" role="group" aria-label="ペンの色">
+            <button type="button" data-color="#0f172a" aria-label="黒" class="color-swatch w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#0f172a] ring-2 ring-offset-2 ring-indigo-600 dark:ring-offset-slate-900"></button>
+            <button type="button" data-color="#2563eb" aria-label="青" class="color-swatch w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#2563eb] ring-2 ring-offset-2 ring-transparent dark:ring-offset-slate-900"></button>
+            <button type="button" data-color="#dc2626" aria-label="赤" class="color-swatch w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#dc2626] ring-2 ring-offset-2 ring-transparent dark:ring-offset-slate-900"></button>
+            <button type="button" data-color="#16a34a" aria-label="緑" class="color-swatch w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#16a34a] ring-2 ring-offset-2 ring-transparent dark:ring-offset-slate-900"></button>
+            <button type="button" data-color="#f59e0b" aria-label="オレンジ・黄" class="color-swatch w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#f59e0b] ring-2 ring-offset-2 ring-transparent dark:ring-offset-slate-900"></button>
+          </div>
+
+          <!-- 3 Brush Sizes -->
+          <div class="flex items-center gap-1" role="group" aria-label="太さ">
+            <button type="button" data-size="2.5" class="size-btn btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800">S</button>
+            <button type="button" data-size="4.8" class="size-btn btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white dark:bg-indigo-600">M</button>
+            <button type="button" data-size="9.0" class="size-btn btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800">L</button>
+          </div>
+
+          <!-- Background Switcher (Blank / Lined / Grid), Undo, Clear -->
+          <div class="flex items-center gap-1.5">
+            <button id="toggle-bg-btn" type="button" class="btn-tool px-2.5 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+              背景: 無地
+            </button>
+            <button id="student-undo-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+              戻す
+            </button>
+            <button id="student-clear-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white">
+              全消去
+            </button>
+          </div>
+        </div>
+
+        <!-- Drawing Canvas -->
+        <div class="surface-card rounded-3xl p-2 flex-1 min-h-[360px] sm:min-h-[450px] flex flex-col shadow-sm">
+          <div id="student-canvas-wrapper" class="relative flex-1 w-full h-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 board-blank">
+            <canvas id="student-canvas" class="drawing-surface"></canvas>
+          </div>
+        </div>
+
+        <!-- Prominent Send Answer Button -->
+        <div class="flex items-center justify-end gap-3 pt-0.5">
+          <span id="student-last-sent-badge" class="hidden px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs font-extrabold border border-emerald-300 dark:border-emerald-700"></span>
+          <button id="student-send-btn" type="button" class="btn-primary w-full sm:w-auto sm:min-w-[270px] py-3.5 px-6 rounded-2xl text-base font-extrabold flex items-center justify-center gap-2">
+            <span>📤 Send Answer / 回答を送信</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== MODAL 1: ENLARGED QR CODE ==================== -->
+  <div id="qr-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs p-4 flex items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="qr-modal-title">
+    <div class="surface-card w-full max-w-lg rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-4">
+      <div class="w-full flex items-center justify-between">
+        <h2 id="qr-modal-title" class="text-lg font-extrabold">生徒参加用 QRコード</h2>
+        <button id="qr-modal-close-btn" type="button" class="btn-tool px-3 py-1.5 rounded-xl text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800">
+          閉じる
+        </button>
+      </div>
+      <div class="bg-white p-5 rounded-3xl border-2 border-slate-200">
+        <div id="modal-qrcode" class="qr-box w-[280px] h-[280px] sm:w-[320px] sm:h-[320px] flex items-center justify-center"></div>
+      </div>
+      <div>
+        <p class="text-sm text-slate-500 dark:text-slate-400">Room Code / ルームコード</p>
+        <p id="qr-modal-room" class="text-3xl font-mono font-extrabold tracking-wider text-indigo-600 dark:text-indigo-400">METRO-2A</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: FOCUS / PROJECTOR LIGHTBOX ==================== -->
+  <div id="focus-modal" class="hidden fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs p-3 sm:p-6 flex items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="focus-modal-title">
+    <div class="surface-card w-full max-w-5xl max-h-[92vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">
+          <h2 id="focus-modal-title" class="text-base sm:text-lg font-extrabold truncate"></h2>
+          <p id="focus-modal-subtitle" class="text-xs text-slate-500 dark:text-slate-400 truncate"></p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="focus-prev-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+            ◀ 前へ
+          </button>
+          <button id="focus-next-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+            次へ ▶
+          </button>
+          <button id="focus-delete-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white">
+            Clear Board / 削除
+          </button>
+          <button id="focus-close-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800">
+            閉じる
+          </button>
+        </div>
+      </div>
+
+      <div class="flex-1 p-3 sm:p-5 bg-slate-100 dark:bg-slate-900 flex items-center justify-center overflow-hidden">
+        <img id="focus-image" alt="Student whiteboard answer" class="max-w-full max-h-[72vh] rounded-2xl border border-slate-300 dark:border-slate-700 bg-white object-contain shadow-sm" />
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 3: STUDENT QUESTION / SLIDE OVERLAY ==================== -->
+  <div id="student-question-overlay" class="hidden fixed inset-0 z-40 bg-slate-950/75 backdrop-blur-xs p-3 sm:p-6 flex items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="overlay-header-title">
+    <div class="surface-card w-full max-w-4xl max-h-[92vh] rounded-3xl p-5 sm:p-7 shadow-2xl border-2 border-indigo-500/40 flex flex-col gap-4 overflow-y-auto">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <span id="overlay-header-title" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-xs sm:text-sm font-extrabold">
+          <span>📋</span>
+          <span id="overlay-step-label">Slide / Question</span>
+        </span>
+        <span id="overlay-new-badge" class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 text-xs font-extrabold border border-amber-300 dark:border-amber-700">
+          ✨ New Slide / Question
+        </span>
+      </div>
+
+      <!-- Content Type A: Text Question -->
+      <div id="overlay-text-content" class="hidden space-y-3">
+        <h2 id="overlay-question-text" class="text-xl sm:text-3xl font-extrabold leading-snug tracking-tight"></h2>
+        <div id="overlay-hint-box" class="hidden rounded-2xl px-4 py-3 bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700">
+          <p id="overlay-hint-text" class="text-sm sm:text-base font-semibold text-slate-700 dark:text-slate-200"></p>
+        </div>
+      </div>
+
+      <!-- Content Type B: Google Slides with Transparent Non-Interactive Shield -->
+      <div id="overlay-gslide-content" class="hidden space-y-2">
+        <p id="overlay-gslide-title" class="text-sm font-bold text-slate-600 dark:text-slate-300"></p>
+        <div class="relative w-full aspect-video rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black select-none">
+          <iframe
+            id="overlay-gslide-iframe"
+            class="w-full h-full border-0 pointer-events-none"
+            tabindex="-1"
+            allowfullscreen="false"
+          ></iframe>
+          <!-- Transparent No-Touch Shield preventing slide navigation or external links -->
+          <div id="overlay-gslide-shield" class="absolute inset-0 z-10 bg-transparent" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <!-- Content Type C: Pasted HTML Code Widget (Sanitized & Optional Answer-Hiding + Touch Lock) -->
+      <div id="overlay-html-content" class="hidden space-y-2">
+        <p id="overlay-html-title" class="text-sm font-bold text-slate-600 dark:text-slate-300"></p>
+        <div class="relative w-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white">
+          <iframe
+            id="overlay-html-iframe"
+            sandbox="allow-scripts allow-forms"
+            class="w-full h-[340px] sm:h-[380px] border-0"
+          ></iframe>
+          <!-- Optional No-Touch Shield when teacher enables touch lock -->
+          <div id="overlay-html-shield" class="hidden absolute inset-0 z-10 bg-transparent" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <!-- Content Type D: Slide Image -->
+      <div id="overlay-image-content" class="hidden space-y-2">
+        <p id="overlay-image-title" class="text-sm font-bold text-slate-600 dark:text-slate-300"></p>
+        <div class="w-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 flex items-center justify-center select-none">
+          <img id="overlay-slide-img" alt="Slide" class="max-w-full max-h-[58vh] object-contain pointer-events-none" />
+        </div>
+      </div>
+
+      <div class="pt-1 flex justify-end">
+        <button id="overlay-minimize-btn" type="button" class="btn-primary w-full sm:w-auto px-6 py-4 rounded-2xl text-base sm:text-lg font-extrabold flex items-center justify-center gap-2.5">
+          <span>✏️ Minimize &amp; Write / 問題を閉じて書く</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== FIREBASE & APPLICATION SCRIPT ==================== -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getDatabase, ref, set, remove, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    // =========================================================================
+    // 🔑 FIREBASE WEB CONFIG (Connected to classroom-whiteboard-310a2)
+    // =========================================================================
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyBuKIyrz_gLkjz_RU6uSURq7MaEpD3fZ28",
+      authDomain: "classroom-whiteboard-310a2.firebaseapp.com",
+      databaseURL: "https://classroom-whiteboard-310a2-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "classroom-whiteboard-310a2",
+      storageBucket: "classroom-whiteboard-310a2.firebasestorage.app",
+      messagingSenderId: "180878261050",
+      appId: "1:180878261050:web:b1154b8f9cc9e988196e03",
+      measurementId: "G-VXQ18PXNMH"
+    };
+
+    const isFirebaseConfigured =
+// ... existing code ... -->
