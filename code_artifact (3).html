@@ -1,0 +1,3277 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>クラスライブホワイトボード</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+JP:wght@400;500;700;800&display=swap');
+
+    :root {
+      --bg-app: #f1f5f9;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f8fafc;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --border-soft: #cbd5e1;
+      --accent: #4f46e5;
+      --accent-hover: #4338ca;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-app: #0f172a;
+        --bg-surface: #1e293b;
+        --bg-subtle: #0f172a;
+        --text-main: #f8fafc;
+        --text-muted: #94a3b8;
+        --border-soft: #334155;
+        --accent: #6366f1;
+        --accent-hover: #4f46e5;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      font-family: 'Noto Sans JP', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overscroll-behavior: none;
+    }
+
+    /* iPad Safariでのスクロール・拡大・引っ張り更新を防止 */
+    .drawing-surface {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      cursor: crosshair;
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .board-blank { background-color: #ffffff; }
+    .board-lined {
+      background-color: #ffffff;
+      background-image: repeating-linear-gradient(
+        to bottom,
+        transparent,
+        transparent 39px,
+        rgba(148, 163, 184, 0.36) 39px,
+        rgba(148, 163, 184, 0.36) 40px
+      );
+      background-position: 0 12px;
+    }
+    .board-grid {
+      background-color: #ffffff;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.25) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+
+    .surface-card {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+    }
+
+    .subtle-panel {
+      background-color: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+    }
+
+    .btn-primary {
+      background-color: var(--accent);
+      color: #ffffff;
+      transition: transform 120ms ease, background-color 150ms ease, box-shadow 150ms ease;
+      box-shadow: 0 2px 10px rgba(79, 70, 229, 0.28);
+    }
+    .btn-primary:hover { background-color: var(--accent-hover); }
+    .btn-primary:active { transform: scale(0.98); }
+
+    .btn-tool {
+      transition: transform 120ms ease, background-color 150ms ease, border-color 150ms ease;
+    }
+    .btn-tool:active { transform: scale(0.96); }
+
+    .qr-box img, .qr-box canvas {
+      display: block;
+      margin: 0 auto;
+      max-width: 100%;
+      height: auto !important;
+    }
+
+    .dropzone-active {
+      border-color: #4f46e5 !important;
+      background-color: rgba(79, 70, 229, 0.08) !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 起動時エラーバナー -->
+  <div id="boot-error-banner" class="hidden bg-rose-600 text-white px-4 py-3 text-sm font-bold text-center"></div>
+
+  <!-- ==================== トップナビゲーションバー（教員画面のみ表示） ==================== -->
+  <header id="app-header" class="surface-card sticky top-0 z-30 px-3 sm:px-5 py-2.5 shadow-sm">
+    <div class="max-w-[1460px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-extrabold text-base shrink-0 shadow-sm" aria-hidden="true">
+          板
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-sm sm:text-base font-extrabold tracking-tight truncate">
+              クラスライブホワイトボード
+            </h1>
+            <button
+              id="sync-status-badge"
+              type="button"
+              title="クリックしてFirebase接続診断を開く"
+              class="btn-tool inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300/70 dark:border-amber-700/70 cursor-pointer"
+            >
+              <span id="sync-status-dot" class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+              <span id="sync-status-text">接続確認中...</span>
+              <span aria-hidden="true" class="opacity-80">🔧</span>
+            </button>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 truncate">
+            ルームコード: <strong id="header-room-code" class="font-mono text-slate-800 dark:text-slate-200">METRO-2A</strong>
+            <span class="mx-1.5">•</span>
+            <span id="header-mode-label">ステップ 1: 授業・問題の準備</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <button id="nav-teacher-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 text-white">
+          教員画面
+        </button>
+        <button id="nav-student-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700">
+          生徒画面
+        </button>
+        <button id="nav-open-student-tab-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border border-slate-300 dark:border-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" title="別タブで生徒画面を開いて動作確認します">
+          ＋ 生徒プレビューを開く
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- トースト通知バナー -->
+  <div id="toast-banner" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] px-4 py-3 rounded-2xl shadow-xl border border-indigo-500/30 bg-slate-900 text-white text-xs sm:text-sm font-semibold flex items-center justify-between gap-3" role="status" aria-live="polite">
+    <span id="toast-message"></span>
+    <button id="toast-close-btn" type="button" class="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs shrink-0">閉じる</button>
+  </div>
+
+  <!-- メインコンテンツ -->
+  <main class="flex-1 max-w-[1460px] w-full mx-auto p-3 sm:p-5 flex flex-col gap-4">
+
+    <!-- ==================== 教員ステップ 1: 授業・問題の準備 ==================== -->
+    <section id="teacher-setup-view" class="flex-1 flex flex-col gap-4">
+
+      <div class="surface-card rounded-3xl p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-xs font-extrabold">ステップ 1 / 2</span>
+            <h2 class="text-lg sm:text-xl font-extrabold">授業・問題の準備</h2>
+          </div>
+          <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            問題・Googleスライド・HTMLスライド・画像を準備します。「授業を開始してQRコードを表示」を押すと、<strong>1枚目が自動で生徒のiPadに配信</strong>されます。
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5">
+          <div class="flex items-center gap-1.5 subtle-panel rounded-2xl px-3 py-2">
+            <label for="setup-room-input" class="text-xs font-bold text-slate-500 dark:text-slate-400 shrink-0">ルームコード:</label>
+            <input
+              id="setup-room-input"
+              type="text"
+              maxlength="20"
+              value="METRO-2A"
+              class="w-28 sm:w-32 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-mono font-bold uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <button id="setup-regen-room-btn" type="button" class="btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700" title="ランダムなルームコードを生成します">
+              🎲 ランダム
+            </button>
+          </div>
+
+          <button id="launch-classroom-btn" type="button" class="btn-primary px-5 py-3.5 rounded-2xl text-sm sm:text-base font-extrabold flex items-center gap-2">
+            <span>🚀 授業を開始してQRコードを表示（1枚目を自動配信）</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 2カラム構成: 左＝コンテンツ追加フォーム / 右＝授業キュー -->
+      <div class="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-4 items-start">
+
+        <!-- 左: 4種類のコンテンツ作成ビルダー -->
+        <div class="surface-card rounded-3xl p-4 sm:p-5 shadow-sm flex flex-col gap-4">
+          <div class="flex items-center justify-between gap-2">
+            <h3 id="builder-heading" class="text-base font-extrabold">問題・スライドを追加</h3>
+            <button id="cancel-edit-btn" type="button" class="hidden btn-tool px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-700">
+              編集をキャンセル
+            </button>
+          </div>
+
+          <!-- 4つのタブ -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl subtle-panel" role="tablist">
+            <button id="tab-add-text" type="button" role="tab" aria-selected="true" class="builder-tab btn-tool py-2.5 px-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-xs">
+              📝 テキスト問題
+            </button>
+            <button id="tab-add-gslide" type="button" role="tab" aria-selected="false" class="builder-tab btn-tool py-2.5 px-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800">
+              📊 Googleスライド
+            </button>
+            <button id="tab-add-html" type="button" role="tab" aria-selected="false" class="builder-tab btn-tool py-2.5 px-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800">
+              💻 HTMLスライド
+            </button>
+            <button id="tab-add-image" type="button" role="tab" aria-selected="false" class="builder-tab btn-tool py-2.5 px-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800">
+              🖼️ 画像アップロード
+            </button>
+          </div>
+
+          <!-- パネルA: テキスト問題 -->
+          <form id="add-text-form" novalidate class="space-y-3.5">
+            <div>
+              <label for="new-q-prompt" class="block text-xs font-bold mb-1.5">
+                問題文 <span class="text-rose-600">*</span>
+              </label>
+              <textarea
+                id="new-q-prompt"
+                rows="3"
+                placeholder="例: Q3. What kind of music may tourists hear at the next station?"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              ></textarea>
+            </div>
+            <div>
+              <label for="new-q-hint" class="block text-xs font-bold mb-1.5">
+                生徒向けヒント（任意）
+              </label>
+              <input
+                id="new-q-hint"
+                type="text"
+                placeholder="例: ヒント: They may hear ___ or ___ music."
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label for="new-q-teacher-note" class="block text-xs font-bold mb-1.5 text-amber-700 dark:text-amber-300">
+                🔒 教員用解答メモ（生徒には送信されません）
+              </label>
+              <input
+                id="new-q-teacher-note"
+                type="text"
+                placeholder="例: 解答例: They may hear classical or Latin music.（教科書 p.28）"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/40 dark:bg-amber-950/20 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+            <button id="submit-text-btn" type="submit" class="btn-primary w-full py-3 rounded-xl text-sm font-extrabold">
+              ＋ 授業キューに追加
+            </button>
+          </form>
+
+          <!-- パネルB: Googleスライド -->
+          <form id="add-gslide-form" novalidate class="hidden space-y-3.5">
+            <div class="rounded-2xl p-3 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-900 dark:text-indigo-200 leading-relaxed">
+              <strong>💡 共有設定のヒント:</strong> Googleスライドの共有設定を<strong>「リンクを知っている全員（閲覧者）」</strong>にするか、<strong>「ウェブに公開」</strong>にしてURLを貼り付けてください。生徒画面では操作ロックがかかります。
+            </div>
+            <div>
+              <label for="gslide-url-input" class="block text-xs font-bold mb-1.5">
+                GoogleスライドのURL <span class="text-rose-600">*</span>
+              </label>
+              <input
+                id="gslide-url-input"
+                type="url"
+                placeholder="https://docs.google.com/presentation/d/1abc.../edit"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label for="gslide-title-input" class="block text-xs font-bold mb-1.5">
+                タイトル（任意）
+              </label>
+              <input
+                id="gslide-title-input"
+                type="text"
+                placeholder="例: 今日の授業スライド"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div id="gslide-range-box" class="subtle-panel rounded-2xl p-3 space-y-2">
+              <label class="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                <input id="gslide-range-toggle" type="checkbox" class="w-4 h-4 rounded accent-indigo-600" />
+                <span>スライド範囲を一括で取り込む（1枚ずつキュー化）</span>
+              </label>
+              <div id="gslide-range-fields" class="hidden flex items-center gap-2 pt-1 flex-wrap">
+                <span class="text-xs font-semibold text-slate-500">開始スライド</span>
+                <input id="gslide-range-start" type="number" min="1" max="60" value="1" class="w-16 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-center" />
+                <span class="text-xs font-semibold text-slate-500">〜 終了</span>
+                <input id="gslide-range-end" type="number" min="1" max="60" value="4" class="w-16 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-center" />
+                <span class="text-xs text-slate-500">（各スライドを個別カードとして追加）</span>
+              </div>
+            </div>
+
+            <button id="submit-gslide-btn" type="submit" class="btn-primary w-full py-3 rounded-xl text-sm font-extrabold">
+              ＋ Googleスライドを追加
+            </button>
+          </form>
+
+          <!-- パネルC: HTMLスライド -->
+          <form id="add-html-form" novalidate class="hidden space-y-3.5">
+            <div class="rounded-2xl p-3 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs text-purple-900 dark:text-purple-200 leading-relaxed flex flex-col gap-2.5">
+              <div>
+                <strong>💻 HTMLスライド・教材の取り込み:</strong> <code>.html</code> ファイルを選択するか、下の欄にHTMLコードを貼り付けて追加してください。
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <input id="html-file-input" type="file" accept=".html,.htm,text/html" class="hidden" />
+                <button id="import-html-file-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs font-extrabold bg-purple-600 hover:bg-purple-700 text-white shadow-xs">
+                  📂 .htmlファイルから読み込む
+                </button>
+                <button id="quick-import-add-html-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs">
+                  ⚡ ファイルを選んでそのまま追加
+                </button>
+                <span id="html-loaded-file-badge" class="hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-bold text-xs border border-emerald-300 dark:border-emerald-700"></span>
+              </div>
+            </div>
+
+            <div>
+              <label for="html-title-input" class="block text-xs font-bold mb-1.5">
+                タイトル（任意・空欄なら自動設定）
+              </label>
+              <input
+                id="html-title-input"
+                type="text"
+                placeholder="例: Section 2 クイズスライド（空欄でも追加できます）"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label for="html-code-input" class="block text-xs font-bold mb-1.5">
+                HTML / CSS / JS コード <span class="text-rose-600">*</span>
+              </label>
+              <textarea
+                id="html-code-input"
+                rows="5"
+                placeholder="<div>ここにHTMLコードを貼り付け、または上のボタンから .html ファイルを読み込んでください...</div>"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              ></textarea>
+            </div>
+
+            <div class="subtle-panel rounded-2xl p-3 space-y-2">
+              <label class="flex items-start gap-2.5 text-xs font-bold cursor-pointer">
+                <input id="html-fit-screen-check" type="checkbox" checked class="w-4 h-4 mt-0.5 rounded accent-indigo-600" />
+                <span>
+                  🖥️ 16:9スライドとして画面いっぱいに自動リサイズする（見切れ防止）
+                </span>
+              </label>
+              <label class="flex items-start gap-2.5 text-xs font-bold cursor-pointer">
+                <input id="html-live-sync-check" type="checkbox" checked class="w-4 h-4 mt-0.5 rounded accent-indigo-600" />
+                <span>
+                  📡 教員画面のスライド送りを生徒のiPadに自動同期する
+                </span>
+              </label>
+              <label class="flex items-start gap-2.5 text-xs font-bold cursor-pointer">
+                <input id="html-hide-answers-check" type="checkbox" checked class="w-4 h-4 mt-0.5 rounded accent-indigo-600" />
+                <span>
+                  🙈 生徒のiPadで解答表示・操作ボタンを隠す
+                </span>
+              </label>
+              <label class="flex items-start gap-2.5 text-xs font-bold cursor-pointer">
+                <input id="html-lock-touch-check" type="checkbox" checked class="w-4 h-4 mt-0.5 rounded accent-indigo-600" />
+                <span>
+                  🔒 生徒のiPadでタッチ・クリック操作をロックする（閲覧専用）
+                </span>
+              </label>
+            </div>
+
+            <!-- ステップ1 インラインプレビュー（自動リサイズ対応） -->
+            <div id="step1-html-preview-wrap" class="hidden rounded-2xl border border-slate-300 dark:border-slate-700 overflow-hidden bg-slate-950">
+              <div class="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs font-bold">
+                <span>👁️ 教員用プレビュー</span>
+                <button id="close-step1-html-preview-btn" type="button" class="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">✕ 閉じる</button>
+              </div>
+              <div id="step1-html-preview-stage" class="w-full aspect-video min-h-[200px] max-h-[340px] flex items-center justify-center overflow-hidden bg-slate-950">
+                <div id="step1-html-preview-scalebox" class="relative overflow-hidden">
+                  <iframe id="step1-html-preview-iframe" sandbox="allow-scripts allow-forms allow-same-origin" class="border-0 block"></iframe>
+                </div>
+              </div>
+            </div>
+
+            <div id="html-form-error" class="hidden rounded-xl px-3.5 py-2.5 bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-200 text-xs font-bold"></div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-2">
+              <button id="preview-html-btn" type="button" class="btn-tool py-3 px-4 rounded-xl text-sm font-extrabold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+                👁️ コードをプレビュー
+              </button>
+              <button id="submit-html-btn" type="button" class="btn-primary w-full py-3 rounded-xl text-sm font-extrabold">
+                ＋ HTMLスライドを追加
+              </button>
+            </div>
+          </form>
+
+          <!-- パネルD: 画像アップロード -->
+          <div id="add-image-panel" class="hidden space-y-3.5">
+            <div
+              id="image-dropzone"
+              class="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-600 p-6 text-center cursor-pointer hover:border-indigo-500 transition-colors subtle-panel"
+            >
+              <div class="text-3xl mb-2">🖼️</div>
+              <p class="text-sm font-bold mb-1">PNG / JPG スライド画像をドロップ、またはタップして選択</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400">
+                複数枚まとめて追加できます（自動で軽量圧縮して保存します）
+              </p>
+              <input id="slide-image-input" type="file" accept="image/png,image/jpeg,image/webp" multiple class="hidden" />
+            </div>
+          </div>
+        </div>
+
+        <!-- 右: 授業キュー -->
+        <div class="surface-card rounded-3xl p-4 sm:p-5 shadow-sm flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <h3 class="text-base font-extrabold">授業キュー</h3>
+              <span id="setup-queue-count" class="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-xs font-extrabold">0</span>
+            </div>
+            <button id="clear-queue-btn" type="button" class="btn-tool px-2.5 py-1 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50">
+              すべて削除
+            </button>
+          </div>
+
+          <div id="setup-queue-list" class="flex flex-col gap-2.5 max-h-[540px] overflow-y-auto pr-1"></div>
+
+          <div id="setup-queue-empty" class="hidden rounded-2xl p-6 text-center subtle-panel">
+            <p class="text-sm font-bold text-slate-500 dark:text-slate-400">問題・スライドはまだありません</p>
+            <p class="text-xs text-slate-400 mt-1">左のフォームから追加してから授業を開始してください。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 教員ステップ 2: ライブモニター & QR画面 ==================== -->
+    <section id="teacher-live-view" class="hidden flex-1 flex flex-col gap-4">
+
+      <div class="surface-card rounded-3xl p-3.5 sm:p-4 shadow-sm flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button id="back-to-setup-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700">
+              ← 問題を編集
+            </button>
+            <span class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-extrabold">スライド・問題操作</span>
+            <div id="live-broadcast-pill" class="hidden inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-700/70">
+              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span id="live-broadcast-text">生徒画面に配信中</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 flex-wrap">
+            <button id="live-prev-btn" type="button" class="btn-tool px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+              ◀ 前へ
+            </button>
+            <button id="live-next-btn" type="button" class="btn-tool px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+              次へ ▶
+            </button>
+            <button id="live-reopen-btn" type="button" class="btn-primary px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold">
+              📣 生徒画面に再表示
+            </button>
+            <button id="live-clear-overlay-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800">
+              スライドを隠す
+            </button>
+          </div>
+        </div>
+
+        <div id="live-queue-pills" class="flex items-center gap-1.5 overflow-x-auto pb-1"></div>
+
+        <!-- 教員用インタラクティブプレビュー -->
+        <div id="teacher-preview-panel" class="subtle-panel rounded-2xl p-3 sm:p-4 flex flex-col gap-2.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 min-w-0">
+              <span id="teacher-preview-badge" class="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-xs font-extrabold shrink-0">テキスト</span>
+              <h3 id="teacher-preview-title" class="text-sm sm:text-base font-extrabold truncate"></h3>
+            </div>
+            <button id="toggle-teacher-preview-btn" type="button" class="btn-tool px-2.5 py-1 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800">
+              プレビューを隠す
+            </button>
+          </div>
+
+          <div id="teacher-preview-body" class="space-y-2.5">
+            <!-- テキストプレビュー -->
+            <div id="t-prev-text-box" class="hidden space-y-2">
+              <p id="t-prev-prompt" class="text-base sm:text-lg font-extrabold"></p>
+              <p id="t-prev-hint" class="hidden text-xs sm:text-sm text-slate-600 dark:text-slate-300"></p>
+              <div id="t-prev-note-box" class="hidden rounded-xl px-3.5 py-2 bg-amber-100/80 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-200">
+                🔒 <span id="t-prev-note-text"></span>
+              </div>
+            </div>
+
+            <!-- Googleスライドプレビュー -->
+            <div id="t-prev-gslide-box" class="hidden">
+              <div class="w-full max-w-4xl mx-auto aspect-video rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-black">
+                <iframe id="t-prev-gslide-iframe" class="w-full h-full border-0" allowfullscreen="true"></iframe>
+              </div>
+            </div>
+
+            <!-- HTMLスライドプレビュー（1280x720 自動スケーリング対応） -->
+            <div id="t-prev-html-box" class="hidden space-y-2.5">
+              <div id="html-sync-toolbar" class="hidden rounded-xl p-2.5 bg-indigo-50/90 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span id="html-sync-status-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs font-extrabold border border-emerald-300/70 dark:border-emerald-700/70">
+                    📡 生徒iPad同期準備中...
+                  </span>
+                  <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer select-none px-2 py-1 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700">
+                    <input id="html-teacher-only-answers-check" type="checkbox" checked class="w-3.5 h-3.5 rounded accent-indigo-600" />
+                    <span>🔒 解答クリックは教員画面のみ（スライド送り時に自動同期）</span>
+                  </label>
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <button id="html-push-current-btn" type="button" class="btn-primary px-3 py-1.5 rounded-xl text-xs font-extrabold">
+                    👁️ 今の画面（解答含む）を生徒に送信
+                  </button>
+                  <button id="html-expand-preview-btn" type="button" class="btn-tool px-3 py-1.5 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+                    ⛶ 拡大表示
+                  </button>
+                </div>
+              </div>
+
+              <div id="t-prev-html-stage" class="w-full max-w-4xl mx-auto aspect-video min-h-[260px] max-h-[460px] rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-950 flex items-center justify-center transition-all">
+                <div id="t-prev-html-scalebox" class="relative overflow-hidden">
+                  <iframe id="t-prev-html-iframe" sandbox="allow-scripts allow-forms allow-same-origin" class="border-0 block"></iframe>
+                </div>
+              </div>
+            </div>
+
+            <!-- 画像プレビュー -->
+            <div id="t-prev-image-box" class="hidden">
+              <div class="w-full max-w-2xl mx-auto rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-white flex justify-center">
+                <img id="t-prev-image-el" alt="教員スライドプレビュー" class="max-h-[260px] object-contain" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- メインモニター: 左＝QRコード / 右＝生徒の回答一覧 -->
+      <div class="flex-1 grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-4 items-start">
+        <aside class="surface-card rounded-3xl p-4 shadow-sm flex flex-col gap-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm sm:text-base font-extrabold">生徒参加用 QRコード</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">iPadのカメラで読み取ってください</p>
+            </div>
+            <button id="toggle-qr-collapse-btn" type="button" class="btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800">
+              折りたたむ
+            </button>
+          </div>
+
+          <div id="qr-panel-body" class="flex flex-col gap-3">
+            <div class="bg-white p-3.5 rounded-2xl border-2 border-slate-200 flex flex-col items-center justify-center gap-2.5">
+              <div id="teacher-qrcode" class="qr-box w-[196px] h-[196px] flex items-center justify-center"></div>
+              <button id="enlarge-qr-btn" type="button" class="btn-tool w-full py-2 px-3 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white">
+                🔍 QRコードを拡大
+              </button>
+            </div>
+
+            <div class="subtle-panel rounded-2xl p-3 space-y-2">
+              <div class="flex items-center justify-between text-xs font-bold">
+                <span class="text-slate-500 dark:text-slate-400">ルームコード</span>
+                <span id="live-room-display" class="font-mono text-sm text-indigo-600 dark:text-indigo-400">METRO-2A</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 pt-1">
+                <div class="rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2 text-center">
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400">参加中</p>
+                  <p id="qr-joined-count" class="text-lg font-extrabold text-indigo-600 dark:text-indigo-400">0</p>
+                </div>
+                <div class="rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2 text-center">
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400">提出済</p>
+                  <p id="qr-submission-count" class="text-lg font-extrabold text-emerald-600 dark:text-emerald-400">0</p>
+                </div>
+              </div>
+            </div>
+
+            <button id="copy-student-link-btn" type="button" class="btn-tool w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold border border-indigo-300 dark:border-indigo-700 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 dark:text-indigo-300">
+              📋 生徒用リンクをコピー
+            </button>
+            <button id="qr-open-student-tab-btn" type="button" class="btn-tool w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+              📱 生徒プレビューを開く
+            </button>
+          </div>
+        </aside>
+
+        <div class="flex flex-col gap-3.5 min-w-0">
+          <div class="surface-card rounded-2xl p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
+            <div class="flex items-center gap-2.5">
+              <span class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-extrabold">回答一覧</span>
+              <p class="text-sm sm:text-base font-extrabold">
+                提出ホワイトボード: <span id="teacher-count-label" class="text-indigo-600 dark:text-indigo-400">0件</span>
+              </p>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+              <button id="toggle-names-btn" type="button" aria-pressed="false" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800">
+                名前を隠す
+              </button>
+              <button id="add-demo-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-indigo-300 dark:border-indigo-700 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                ＋ テスト回答を追加
+              </button>
+              <button id="clear-all-answers-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white">
+                全員の回答を消去
+              </button>
+            </div>
+          </div>
+
+          <div id="teacher-empty-state" class="surface-card rounded-3xl p-8 sm:p-12 text-center shadow-sm">
+            <div class="w-14 h-14 mx-auto mb-3 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-2xl">📱</div>
+            <h3 class="text-base sm:text-lg font-extrabold mb-1">生徒からの回答を待っています</h3>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mb-4">
+              左のQRコードを生徒のiPadで読み取り、名前を入力すると自動的に1枚目のスライドが表示され、提出された回答がここに届きます。
+            </p>
+            <button id="empty-demo-btn" type="button" class="btn-primary px-5 py-2.5 rounded-2xl text-sm font-bold">
+              ＋ テスト回答を追加
+            </button>
+          </div>
+
+          <div id="teacher-answers-grid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 生徒用 iPad 画面（上部ナビゲーションなし） ==================== -->
+    <section id="student-view" class="hidden flex-1 flex flex-col gap-3">
+
+      <!-- ステップA: 生徒ログイン画面 -->
+      <div id="student-login-card" class="my-auto py-4">
+        <div class="max-w-md mx-auto surface-card rounded-3xl p-6 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <span class="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 text-xs font-extrabold border border-indigo-200 dark:border-indigo-800">
+              生徒用ホワイトボード
+            </span>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-mono text-xs font-bold">
+              <span id="student-login-sync-dot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+              <span>ルーム: <span id="login-room-badge">METRO-2A</span></span>
+            </span>
+          </div>
+
+          <h2 class="text-xl font-extrabold mb-1">名前を入れて参加しよう</h2>
+          <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mb-5">
+            名前を入力して授業に参加してください。入力した名前はこのiPadに保存されます。
+          </p>
+
+          <form id="student-login-form" novalidate class="space-y-4">
+            <div>
+              <label for="student-name-input" class="block text-xs font-bold mb-1.5">
+                名前 <span class="text-rose-600">*</span>
+              </label>
+              <input
+                id="student-name-input"
+                type="text"
+                maxlength="36"
+                autocomplete="name"
+                placeholder="例: 佐藤 健太"
+                class="w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label for="student-number-input" class="block text-xs font-bold mb-1.5">
+                組・出席番号（任意）
+              </label>
+              <input
+                id="student-number-input"
+                type="text"
+                maxlength="14"
+                placeholder="例: 1A-12"
+                class="w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <button id="student-join-btn" type="button" class="btn-primary w-full py-3.5 px-4 rounded-2xl text-base font-extrabold">
+              参加する
+            </button>
+          </form>
+        </div>
+
+        <div id="student-back-to-teacher-login-wrap" class="hidden max-w-md mx-auto mt-3 text-center">
+          <button id="student-back-to-teacher-login-btn" type="button" class="text-xs font-semibold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 underline underline-offset-2 py-1.5 px-3">
+            ← 教員画面に戻る
+          </button>
+        </div>
+      </div>
+
+      <!-- ステップB: 生徒ホワイトボード画面 -->
+      <div id="student-board-area" class="hidden flex-1 flex flex-col gap-2.5">
+        <!-- 最小化されたスライド／問題バー -->
+        <button
+          id="student-prompt-banner"
+          type="button"
+          class="hidden w-full text-left rounded-2xl px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm flex items-center justify-between gap-3 transition-colors"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span id="student-pill-badge" class="px-2 py-0.5 rounded-md bg-white/20 text-xs font-extrabold shrink-0">スライド 1</span>
+            <p id="student-prompt-text" class="text-sm font-bold truncate"></p>
+          </div>
+          <span class="px-3 py-1.5 rounded-xl bg-white text-indigo-700 text-xs font-extrabold shrink-0 shadow-xs">
+            スライド／問題を見る ▾
+          </span>
+        </button>
+
+        <!-- 生徒情報バー -->
+        <div class="surface-card rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span id="student-bar-sync-dot" class="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" title="接続状態"></span>
+            <span class="px-2.5 py-0.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">生徒</span>
+            <span id="student-active-name" class="text-sm sm:text-base font-extrabold"></span>
+            <span id="student-active-number" class="text-xs text-slate-500 dark:text-slate-400"></span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="stylus-indicator" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">
+              Apple Pencil・タッチ対応
+            </span>
+            <button id="student-change-name-btn" type="button" class="btn-tool px-2.5 py-1 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800">
+              名前変更
+            </button>
+            <button id="student-back-to-teacher-bar-btn" type="button" class="hidden btn-tool px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 border border-slate-200 dark:border-slate-700">
+              ← 教員画面に戻る
+            </button>
+          </div>
+        </div>
+
+        <!-- 描画ツールバー -->
+        <div class="surface-card rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5">
+            <button id="tool-pen-btn" type="button" aria-pressed="true" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 text-white">✏️ ペン</button>
+            <button id="tool-highlighter-btn" type="button" aria-pressed="false" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800">🖍️ マーカー</button>
+            <button id="tool-eraser-btn" type="button" aria-pressed="false" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800">🧽 消しゴム</button>
+          </div>
+
+          <div class="flex items-center gap-2" role="group" aria-label="ペンの色">
+            <button type="button" data-color="#0f172a" aria-label="黒" class="color-swatch w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#0f172a] ring-2 ring-offset-2 ring-indigo-600 dark:ring-offset-slate-900"></button>
+            <button type="button" data-color="#2563eb" aria-label="青" class="color-swatch w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#2563eb] ring-2 ring-offset-2 ring-transparent dark:ring-offset-slate-900"></button>
+            <button type="button" data-color="#dc2626" aria-label="赤" class="color-swatch w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#dc2626] ring-2 ring-offset-2 ring-transparent dark:ring-offset-slate-900"></button>
+            <button type="button" data-color="#16a34a" aria-label="緑" class="color-swatch w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#16a34a] ring-2 ring-offset-2 ring-transparent dark:ring-offset-slate-900"></button>
+            <button type="button" data-color="#f59e0b" aria-label="オレンジ" class="color-swatch w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#f59e0b] ring-2 ring-offset-2 ring-transparent dark:ring-offset-slate-900"></button>
+          </div>
+
+          <div class="flex items-center gap-1" role="group" aria-label="ペンの太さ">
+            <button type="button" data-size="2.5" class="size-btn btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800">細</button>
+            <button type="button" data-size="4.8" class="size-btn btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white dark:bg-indigo-600">中</button>
+            <button type="button" data-size="9.0" class="size-btn btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800">太</button>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <button id="toggle-bg-btn" type="button" class="btn-tool px-2.5 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">背景: 無地</button>
+            <button id="student-undo-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">戻す</button>
+            <button id="student-clear-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white">全消去</button>
+          </div>
+        </div>
+
+        <!-- ホワイトボードキャンバス -->
+        <div class="surface-card rounded-3xl p-2 flex-1 min-h-[360px] sm:min-h-[450px] flex flex-col shadow-sm">
+          <div id="student-canvas-wrapper" class="relative flex-1 w-full h-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 board-blank">
+            <canvas id="student-canvas" class="drawing-surface"></canvas>
+          </div>
+        </div>
+
+        <!-- 回答送信バー -->
+        <div class="flex items-center justify-end gap-3 pt-0.5">
+          <span id="student-last-sent-badge" class="hidden px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs font-extrabold border border-emerald-300 dark:border-emerald-700"></span>
+          <button id="student-send-btn" type="button" class="btn-primary w-full sm:w-auto sm:min-w-[270px] py-3.5 px-6 rounded-2xl text-base font-extrabold flex items-center justify-center gap-2">
+            <span>📤 回答を送信</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== モーダル 1: 拡大QRコード ==================== -->
+  <div id="qr-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs p-4 flex items-center justify-center" role="dialog" aria-modal="true">
+    <div class="surface-card w-full max-w-lg rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-4">
+      <div class="w-full flex items-center justify-between">
+        <h2 class="text-lg font-extrabold">生徒参加用 QRコード</h2>
+        <button id="qr-modal-close-btn" type="button" class="btn-tool px-3 py-1.5 rounded-xl text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800">閉じる</button>
+      </div>
+      <div class="bg-white p-5 rounded-3xl border-2 border-slate-200">
+        <div id="modal-qrcode" class="qr-box w-[280px] h-[280px] sm:w-[320px] sm:h-[320px] flex items-center justify-center"></div>
+      </div>
+      <div>
+        <p class="text-sm text-slate-500 dark:text-slate-400">ルームコード</p>
+        <p id="qr-modal-room" class="text-3xl font-mono font-extrabold tracking-wider text-indigo-600 dark:text-indigo-400">METRO-2A</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== モーダル 2: 回答拡大表示（プロジェクター用） ==================== -->
+  <div id="focus-modal" class="hidden fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs p-3 sm:p-6 flex items-center justify-center" role="dialog" aria-modal="true">
+    <div class="surface-card w-full max-w-5xl max-h-[92vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">
+          <h2 id="focus-modal-title" class="text-base sm:text-lg font-extrabold truncate"></h2>
+          <p id="focus-modal-subtitle" class="text-xs text-slate-500 dark:text-slate-400 truncate"></p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="focus-prev-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">◀ 前へ</button>
+          <button id="focus-next-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">次へ ▶</button>
+          <button id="focus-delete-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white">削除</button>
+          <button id="focus-close-btn" type="button" class="btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800">閉じる</button>
+        </div>
+      </div>
+      <div class="flex-1 p-3 sm:p-5 bg-slate-100 dark:bg-slate-900 flex items-center justify-center overflow-hidden">
+        <img id="focus-image" alt="生徒のホワイトボード回答" class="max-w-full max-h-[72vh] rounded-2xl border border-slate-300 dark:border-slate-700 bg-white object-contain shadow-sm" />
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== モーダル 3: 生徒用スライド／問題オーバーレイ（全画面自動フィット） ==================== -->
+  <div id="student-question-overlay" class="hidden fixed inset-0 z-40 bg-slate-950/80 backdrop-blur-xs p-2 sm:p-4 flex items-center justify-center" role="dialog" aria-modal="true">
+    <div class="surface-card w-[96vw] max-w-[1400px] h-[94vh] rounded-2xl sm:rounded-3xl p-3 sm:p-4 shadow-2xl border-2 border-indigo-500/40 flex flex-col gap-2.5 overflow-hidden">
+      <!-- コンパクトな上部ヘッダー -->
+      <div class="flex items-center justify-between gap-2 shrink-0 flex-wrap">
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-xs sm:text-sm font-extrabold truncate max-w-[75%]">
+          <span>📋</span>
+          <span id="overlay-step-label" class="truncate">スライド／問題</span>
+        </span>
+        <span id="overlay-new-badge" class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 text-xs font-extrabold border border-amber-300 dark:border-amber-700 shrink-0">
+          ✨ 新しいスライドが届きました
+        </span>
+      </div>
+
+      <!-- 中央コンテンツステージ（画面の約85%以上を確保・見切れゼロ） -->
+      <div class="flex-1 min-h-0 flex items-center justify-center overflow-hidden">
+        <!-- A: テキスト問題 -->
+        <div id="overlay-text-content" class="hidden w-full max-w-3xl mx-auto p-4 sm:p-8 space-y-4 overflow-y-auto max-h-full">
+          <h2 id="overlay-question-text" class="text-2xl sm:text-4xl font-extrabold leading-snug tracking-tight"></h2>
+          <div id="overlay-hint-box" class="hidden rounded-2xl px-5 py-4 bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700">
+            <p id="overlay-hint-text" class="text-base sm:text-lg font-semibold text-slate-700 dark:text-slate-200"></p>
+          </div>
+        </div>
+
+        <!-- B: Googleスライド（全領域フィット＋操作ロック） -->
+        <div id="overlay-gslide-content" class="hidden w-full h-full flex flex-col items-center justify-center">
+          <div class="relative w-full h-full max-w-full max-h-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black select-none">
+            <iframe id="overlay-gslide-iframe" class="w-full h-full border-0 pointer-events-none" tabindex="-1" allowfullscreen="false"></iframe>
+            <div id="overlay-gslide-shield" class="absolute inset-0 z-10 bg-transparent" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <!-- C: HTMLスライド（CSS transform 自動スケーリングで16:9スライドを見切れゼロ表示） -->
+        <div id="overlay-html-content" class="hidden w-full h-full flex items-center justify-center overflow-hidden">
+          <div id="overlay-html-stage" class="relative w-full h-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-950 flex items-center justify-center">
+            <div id="overlay-html-scalebox" class="relative overflow-hidden">
+              <iframe id="overlay-html-iframe" sandbox="" class="border-0 block"></iframe>
+              <div id="overlay-html-shield" class="hidden absolute inset-0 z-10 bg-transparent" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- D: スライド画像（全領域フィット） -->
+        <div id="overlay-image-content" class="hidden w-full h-full flex items-center justify-center">
+          <div class="w-full h-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 flex items-center justify-center select-none p-2">
+            <img id="overlay-slide-img" alt="スライド画像" class="max-w-full max-h-full object-contain pointer-events-none" />
+          </div>
+        </div>
+      </div>
+
+      <!-- コンパクトな下部アクションバー -->
+      <div class="shrink-0 flex justify-end">
+        <button id="overlay-minimize-btn" type="button" class="btn-primary w-full sm:w-auto px-6 py-3 rounded-2xl text-base sm:text-lg font-extrabold flex items-center justify-center gap-2">
+          <span>✏️ スライドを閉じて書く</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== モーダル 4: Firebase 接続診断 ==================== -->
+  <div id="diag-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs p-4 flex items-center justify-center" role="dialog" aria-modal="true">
+    <div class="surface-card w-full max-w-xl rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col gap-4 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-base sm:text-lg font-extrabold">🔧 Firebase 接続診断</h2>
+        <button id="diag-close-btn" type="button" class="btn-tool px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800">閉じる</button>
+      </div>
+
+      <div class="subtle-panel rounded-2xl p-3.5 space-y-2 text-xs sm:text-sm">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-bold text-slate-500 dark:text-slate-400">接続モード:</span>
+          <span id="diag-mode-text" class="font-extrabold text-indigo-600 dark:text-indigo-400">確認中...</span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-bold text-slate-500 dark:text-slate-400">WebSocket接続:</span>
+          <span id="diag-sdk-text" class="font-mono font-bold">確認中...</span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-bold text-slate-500 dark:text-slate-400">HTTPS通信:</span>
+          <span id="diag-rest-text" class="font-mono font-bold">確認中...</span>
+        </div>
+      </div>
+
+      <div id="diag-help-box" class="hidden rounded-2xl p-3.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-700 text-xs text-rose-900 dark:text-rose-200 leading-relaxed space-y-1.5"></div>
+
+      <div class="space-y-2">
+        <button id="diag-test-btn" type="button" class="btn-primary w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-extrabold">
+          🔄 読み書きテストを実行
+        </button>
+        <div id="diag-test-result" class="hidden rounded-xl p-3 bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono whitespace-pre-wrap"></div>
+      </div>
+
+      <div class="border-t border-slate-200 dark:border-slate-700 pt-3 space-y-2">
+        <label for="diag-db-url-input" class="block text-xs font-bold">
+          Firebase Realtime Database URL（必要な場合のみ変更）
+        </label>
+        <input
+          id="diag-db-url-input"
+          type="url"
+          placeholder="https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app"
+          class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+        <div class="flex items-center gap-2">
+          <button id="diag-save-url-btn" type="button" class="btn-tool flex-1 py-2 px-3 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white">
+            💾 保存して再接続
+          </button>
+          <button id="diag-reset-url-btn" type="button" class="btn-tool py-2 px-3 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800">
+            初期値に戻す
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== FIREBASE & アプリケーションスクリプト ==================== -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getDatabase, ref, set, remove, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    const END_SCRIPT = '<' + '/script>';
+
+    // =========================================================================
+    // 🔑 Firebase Realtime Database 設定（シンガポールリージョン）
+    // =========================================================================
+    const DEFAULT_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyBuKIyrz_gLkjz_RU6uSURq7MaEpD3fZ28",
+      authDomain: "classroom-whiteboard-310a2.firebaseapp.com",
+      databaseURL: "https://classroom-whiteboard-310a2-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "classroom-whiteboard-310a2",
+      storageBucket: "classroom-whiteboard-310a2.firebasestorage.app",
+      messagingSenderId: "180878261050",
+      appId: "1:180878261050:web:b1154b8f9cc9e988196e03",
+      measurementId: "G-VXQ18PXNMH"
+    };
+
+    // URL末尾の余計な /link や .json やスラッシュを自動除去
+    function sanitizeDatabaseUrl(raw) {
+      return String(raw || '')
+        .trim()
+        .replace(/\/link\/?$/i, '')
+        .replace(/\.json$/i, '')
+        .replace(/\/+$/, '');
+    }
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramDbUrl = sanitizeDatabaseUrl(urlParams.get('db') || '');
+    let savedCustomDbUrl = '';
+    try { savedCustomDbUrl = sanitizeDatabaseUrl(localStorage.getItem('clw_custom_db_url') || ''); } catch (_) {}
+
+    const ACTIVE_DB_URL = sanitizeDatabaseUrl(paramDbUrl || savedCustomDbUrl || DEFAULT_FIREBASE_CONFIG.databaseURL);
+    const FIREBASE_CONFIG = { ...DEFAULT_FIREBASE_CONFIG, databaseURL: ACTIVE_DB_URL };
+
+    const isFirebaseConfigured =
+      Boolean(FIREBASE_CONFIG.apiKey) &&
+      !FIREBASE_CONFIG.apiKey.startsWith("PASTE_") &&
+      Boolean(FIREBASE_CONFIG.databaseURL) &&
+      !FIREBASE_CONFIG.databaseURL.includes("PASTE_YOUR_PROJECT");
+
+    let rtdb = null;
+    let sdkConnected = false;
+    let restHealthStatus = 'checking'; // 'ok' | 'locked' | 'not_found' | 'offline' | 'checking'
+    let activeUnsubs = [];
+    let restPollTimer = null;
+    let localChannel = null;
+
+    // ==================== 初期搭載スライド: Musicians of the Metro Section 2 (13スライド) ====================
+    function buildDefaultMetroQuizHtml() {
+      const vocabData = [
+        { id: "v1", japanese: "楽器", englishHint: "things used to make music", correct: "musical instruments", distractors: ["train tickets", "busy stations"], explanation: "「楽器」は musical instruments です。音楽を奏でるための道具を表します。" },
+        { id: "v2", japanese: "例えば", englishHint: "used to give an example", correct: "For example", distractors: ["In fact", "At first"], explanation: "「例えば」は For example です。具体例を挙げるときに使います。" },
+        { id: "v3", japanese: "ジャンル", englishHint: "styles or types of music", correct: "genres", distractors: ["tourists", "stations"], explanation: "「ジャンル」は genres です。音楽の種類やスタイルを表します。" },
+        { id: "v4", japanese: "さまざまな", englishHint: "many different kinds of things", correct: "varied", distractors: ["typical", "classical"], explanation: "「さまざまな」は varied です。種類が豊富でいろいろある様子を表します。" },
+        { id: "v5", japanese: "シャンソン", englishHint: "a traditional French song", correct: "chanson", distractors: ["harmonica", "guitar"], explanation: "「シャンソン」は chanson です。フランスの伝統的な歌を指します。" },
+        { id: "v6", japanese: "感じる・実感する", englishHint: "to think or feel in your heart", correct: "feel", distractors: ["hear", "sing"], explanation: "「感じる・実感する」は feel です。心の中でそう思う・実感することを表します。" },
+        { id: "v7", japanese: "ラテン", englishHint: "a lively style of music from Latin America", correct: "Latin", distractors: ["accordion", "metro"], explanation: "「ラテン」は Latin です。ラテンアメリカ系の陽気な音楽スタイルを表します。" }
+      ];
+      const tfData = [
+        { id: "tf1", sentenceNum: "①", statement: "The musicians play only one instrument.", answer: "False", honbun: "Musicians of the metro play a variety of musical instruments.", wayaku: "地下鉄の音楽家たちは、さまざまな楽器を演奏します。", explanation: "本文に a variety of musical instruments（さまざまな楽器）とあるため、1種類だけ（only one instrument）ではありません。" },
+        { id: "tf2", sentenceNum: "②", statement: "One musician sings and plays the guitar.", answer: "True", honbun: "For example, one musician plays the harmonica, and another sings and plays the guitar.", wayaku: "例えば、ある音楽家はハーモニカを吹き、別の音楽家は歌いながらギターを弾きます。", explanation: "本文の後半に another sings and plays the guitar（別の音楽家は歌いながらギターを弾く）と書かれているため正しいです。" },
+        { id: "tf3", sentenceNum: "③", statement: "They play only one type of music.", answer: "False", honbun: "The music genres are varied too.", wayaku: "音楽のジャンルもさまざまです。", explanation: "本文に genres are varied（ジャンルもさまざま）とあるため、1種類だけ（only one type）ではありません。" },
+        { id: "tf4", sentenceNum: "④", statement: "Tourists can hear a French song on an accordion.", answer: "True", honbun: "An accordion player plays a typical chanson for tourists.", wayaku: "アコーディオン奏者は、観光客向けに典型的なシャンソンを演奏します。", explanation: "chanson（シャンソン）はフランスの伝統的な歌で、アコーディオン奏者が観光客向けに演奏しているため正しいです。" },
+        { id: "tf5", sentenceNum: "⑤", statement: "Tourists feel they are in London.", answer: "False", honbun: "That is the time the tourists can feel they are in Paris.", wayaku: "その瞬間、観光客は自分がパリにいるのだと実感できます。", explanation: "本文には in Paris（パリにいる）とあるため、ロンドン（in London）は誤りです。" },
+        { id: "tf6", sentenceNum: "⑥", statement: "People can hear classical music at the next station.", answer: "True", honbun: "At the next station, they may hear classical or Latin music.", wayaku: "次の駅では、クラシック音楽やラテン音楽が聞こえてくるかもしれません。", explanation: "本文に classical or Latin music（クラシック音楽やラテン音楽）が聞こえるかもしれないとあるため正しいです。" }
+      ];
+
+      const innerJs = [
+        'const RAW_VOCAB_ITEMS = ' + JSON.stringify(vocabData) + ';',
+        'const RAW_TF_ITEMS = ' + JSON.stringify(tfData) + ';',
+        'const LETTERS = ["A", "B", "C"];',
+        'let slides = [], currentSlideIndex = 0, isFinished = false, isMuted = false, selections = {}, audioCtx = null;',
+        'const slideStageEl = document.getElementById("slideStage");',
+        'const slideCounterEl = document.getElementById("slideCounter");',
+        'const slideSectionTitleEl = document.getElementById("slideSectionTitle");',
+        'const scoreDisplayEl = document.getElementById("scoreDisplay");',
+        'const progressFillEl = document.getElementById("progressFill");',
+        'const feedbackBannerEl = document.getElementById("feedbackBanner");',
+        'const nextSlideBtn = document.getElementById("nextSlideBtn");',
+        'const resetAllBtn = document.getElementById("resetAllBtn");',
+        'const muteBtn = document.getElementById("muteBtn");',
+        'function shuffleArray(list) { const c = list.slice(); for (let i = c.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = c[i]; c[i] = c[j]; c[j] = t; } return c; }',
+        'function playChime(ok) { if (isMuted) return; try { if (!audioCtx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return; audioCtx = new C(); } if (audioCtx.state === "suspended") audioCtx.resume(); const now = audioCtx.currentTime, osc = audioCtx.createOscillator(), gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); if (ok) { osc.type = "sine"; osc.frequency.setValueAtTime(523.25, now); osc.frequency.setValueAtTime(659.25, now + 0.11); gain.gain.setValueAtTime(0.14, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34); osc.start(now); osc.stop(now + 0.35); } else { osc.type = "triangle"; osc.frequency.setValueAtTime(240, now); osc.frequency.setValueAtTime(195, now + 0.12); gain.gain.setValueAtTime(0.14, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3); osc.start(now); osc.stop(now + 0.32); } } catch (e) {} }',
+        'function buildSessionSlides() { const vs = RAW_VOCAB_ITEMS.map((item, idx) => { const texts = shuffleArray([item.correct].concat(item.distractors)); return Object.assign({}, item, { kind: "vocab", vocabNum: idx + 1, choices: texts.map((text, ci) => ({ letter: LETTERS[ci], text })) }); }); const ts = RAW_TF_ITEMS.map((item, idx) => Object.assign({}, item, { kind: "tf", tfNum: idx + 1 })); slides = vs.concat(ts); }',
+        'function getCorrectCount() { let c = 0; slides.forEach((s) => { if (selections[s.id] === (s.kind === "vocab" ? s.correct : s.answer)) c += 1; }); return c; }',
+        'function updateHeaderMeta() { scoreDisplayEl.textContent = "Score: " + getCorrectCount() + " / " + slides.length; if (isFinished) { slideCounterEl.textContent = "Completed (" + slides.length + " / " + slides.length + ")"; progressFillEl.style.width = "100%"; } else { slideCounterEl.textContent = "Slide " + (currentSlideIndex + 1) + " / " + slides.length; progressFillEl.style.width = Math.round(((currentSlideIndex + 1) / slides.length) * 100) + "%"; } }',
+        'function goToNextSlide() { if (isFinished) { resetQuiz(); return; } if (currentSlideIndex < slides.length - 1) { currentSlideIndex += 1; renderCurrentSlide(); } else { isFinished = true; renderCompletionScreen(); } }',
+        'function renderVocabSlide(slide) { const chosen = selections[slide.id], hasChosen = Boolean(chosen), isCorrect = chosen === slide.correct; const choicesHtml = slide.choices.map((opt) => { let bc = "bg-slate-800 border-slate-600 text-white hover:border-sky-400 hover:bg-slate-700", bdc = "bg-sky-500 text-slate-950", mk = ""; if (hasChosen) { if (opt.text === slide.correct) { bc = "bg-emerald-900/90 border-emerald-400 text-emerald-100 ring-2 ring-emerald-400"; bdc = "bg-emerald-400 text-slate-950"; mk = " ✓"; } else if (opt.text === chosen && !isCorrect) { bc = "bg-rose-950/90 border-rose-500 text-rose-100"; bdc = "bg-rose-500 text-white"; mk = " ✕"; } else { bc = "bg-slate-800/50 border-slate-700 text-slate-400 opacity-55"; bdc = "bg-slate-600 text-slate-200"; } } return "<button type=\\"button\\" data-choice=\\"" + opt.text + "\\" " + (hasChosen ? "disabled" : "") + " class=\\"w-full flex items-center gap-4 text-left border-2 " + bc + " rounded-2xl px-5 py-4 transition\\"><span class=\\"w-12 h-12 shrink-0 rounded-xl " + bdc + " font-black text-2xl flex items-center justify-center\\">" + opt.letter + "</span><span class=\\"text-2xl sm:text-3xl font-black flex-1\\">" + opt.text + mk + "</span></button>"; }).join(""); const expHtml = hasChosen ? "<div class=\\"bg-slate-800 border-2 " + (isCorrect ? "border-emerald-400" : "border-amber-400") + " rounded-2xl px-5 py-3.5\\"><span class=\\"" + (isCorrect ? "text-emerald-300" : "text-amber-300") + " font-black text-lg mr-2\\">" + (isCorrect ? "⭕ 正解！" : "❌ 解説：") + "</span><span class=\\"text-white font-bold text-lg\\">" + slide.explanation + "</span></div>" : "<div class=\\"bg-slate-800/40 border border-dashed border-slate-700 rounded-2xl px-5 py-3 text-slate-400 font-bold text-base\\">A / B / C のいずれかをクリックすると解説が表示されます</div>"; slideStageEl.innerHTML = "<article class=\\"h-full bg-slate-900 border-2 border-slate-700 rounded-3xl p-5 shadow-xl flex flex-col justify-between gap-4 overflow-hidden\\"><div class=\\"flex items-center justify-between gap-3\\"><span class=\\"bg-sky-500/20 border border-sky-400 text-sky-200 font-black text-base px-4 py-1 rounded-full\\">Part 1 · Vocabulary " + slide.vocabNum + " / " + RAW_VOCAB_ITEMS.length + "</span>" + (hasChosen ? "<span class=\\"bg-emerald-400 text-slate-950 font-black text-base px-4 py-1 rounded-full\\">Answer: " + slide.correct + "</span>" : "") + "</div><div class=\\"grid grid-cols-1 md:grid-cols-2 gap-4\\"><div class=\\"bg-slate-800 border-2 border-slate-600 rounded-2xl p-5\\"><div class=\\"text-sky-300 font-extrabold text-sm mb-1\\">日本語の意味</div><div class=\\"text-3xl sm:text-5xl font-black text-white\\">" + slide.japanese + "</div></div><div class=\\"bg-slate-800 border-2 border-slate-600 rounded-2xl p-5\\"><div class=\\"text-sky-300 font-extrabold text-sm mb-1\\">Easy English Hint</div><div class=\\"text-2xl sm:text-3xl font-extrabold text-slate-100\\">" + slide.englishHint + "</div></div></div><div class=\\"grid grid-cols-1 md:grid-cols-3 gap-4\\">" + choicesHtml + "</div>" + expHtml + "</article>"; if (!hasChosen) { slideStageEl.querySelectorAll("button[data-choice]").forEach((btn) => { btn.addEventListener("click", () => { selections[slide.id] = btn.dataset.choice; playChime(btn.dataset.choice === slide.correct); updateHeaderMeta(); renderCurrentSlide(); }); }); } feedbackBannerEl.className = hasChosen ? ("text-base sm:text-xl font-black truncate " + (isCorrect ? "text-emerald-300" : "text-rose-300")) : "text-base sm:text-xl font-black text-slate-300 truncate"; feedbackBannerEl.textContent = hasChosen ? (isCorrect ? "⭕ 正解！ " + slide.correct : "❌ 正解は " + slide.correct + " です") : "A / B / C から選択してください"; }',
+        'function renderTfSlide(slide) { const chosen = selections[slide.id], hasChosen = Boolean(chosen), isCorrect = chosen === slide.answer; const opts = [{ value: "True", label: "⭕ TRUE" }, { value: "False", label: "❌ FALSE" }]; const btnsHtml = opts.map((opt) => { let bc = "bg-slate-800 border-slate-600 text-white hover:border-amber-300 hover:bg-slate-700"; if (hasChosen) { if (opt.value === slide.answer) bc = "bg-emerald-900/95 border-emerald-400 text-emerald-100 ring-2 ring-emerald-400"; else if (opt.value === chosen && !isCorrect) bc = "bg-rose-950/95 border-rose-500 text-rose-100"; else bc = "bg-slate-800/50 border-slate-700 text-slate-400 opacity-55"; } return "<button type=\\"button\\" data-tf=\\"" + opt.value + "\\" " + (hasChosen ? "disabled" : "") + " class=\\"w-full text-center border-2 " + bc + " rounded-2xl px-6 py-4 font-black text-2xl sm:text-4xl transition\\">" + opt.label + "</button>"; }).join(""); const bdHtml = hasChosen ? "<div class=\\"grid grid-cols-1 gap-2\\"><div class=\\"bg-sky-950/90 border-2 border-sky-500 rounded-2xl px-5 py-2.5\\"><span class=\\"text-sky-300 font-black text-base mr-2\\">本文：</span><span class=\\"honbun-tv text-white\\">" + slide.honbun + "</span></div><div class=\\"bg-emerald-950/90 border-2 border-emerald-500 rounded-2xl px-5 py-2.5\\"><span class=\\"text-emerald-300 font-black text-base mr-2\\">和訳：</span><span class=\\"wayaku-tv text-emerald-50\\">" + slide.wayaku + "</span></div><div class=\\"bg-slate-800 border-2 " + (isCorrect ? "border-emerald-400" : "border-amber-400") + " rounded-2xl px-5 py-2.5\\"><span class=\\"text-amber-300 font-black text-base mr-2\\">解説：</span><span class=\\"text-white font-bold text-lg\\">" + slide.explanation + "</span></div></div>" : "<div class=\\"flex-1 bg-slate-800/40 border border-dashed border-slate-700 rounded-2xl px-6 py-5 flex items-center justify-center text-center text-slate-400 font-bold text-xl\\">⭕ TRUE または ❌ FALSE を選ぶと「本文・和訳・解説」が表示されます</div>"; slideStageEl.innerHTML = "<article class=\\"h-full bg-slate-900 border-2 border-slate-700 rounded-3xl p-5 shadow-xl flex flex-col justify-between gap-3 overflow-hidden\\"><div class=\\"flex items-center justify-between gap-3\\"><span class=\\"bg-amber-400/20 border border-amber-300 text-amber-200 font-black text-base px-4 py-1 rounded-full\\">Part 2 · True or False " + slide.tfNum + " / " + RAW_TF_ITEMS.length + " · 文 " + slide.sentenceNum + "</span>" + (hasChosen ? "<span class=\\"bg-emerald-400 text-slate-950 font-black text-base px-4 py-1 rounded-full\\">正解: " + slide.answer.toUpperCase() + "</span>" : "") + "</div><div class=\\"bg-slate-800 border-2 border-amber-400/80 rounded-2xl px-5 py-4\\"><div class=\\"text-amber-300 font-extrabold text-sm uppercase tracking-wider mb-0.5\\">Statement (CEFR A1)</div><div class=\\"statement-tv text-white\\">" + slide.statement + "</div></div><div class=\\"grid grid-cols-2 gap-4\\">" + btnsHtml + "</div>" + bdHtml + "</article>"; if (!hasChosen) { slideStageEl.querySelectorAll("button[data-tf]").forEach((btn) => { btn.addEventListener("click", () => { selections[slide.id] = btn.dataset.tf; playChime(btn.dataset.tf === slide.answer); updateHeaderMeta(); renderCurrentSlide(); }); }); } feedbackBannerEl.className = hasChosen ? ("text-base sm:text-xl font-black truncate " + (isCorrect ? "text-emerald-300" : "text-rose-300")) : "text-base sm:text-xl font-black text-slate-300 truncate"; feedbackBannerEl.textContent = hasChosen ? (isCorrect ? "⭕ 正解！ (" + slide.answer.toUpperCase() + ")" : "❌ 正解は " + slide.answer.toUpperCase() + " です") : "⭕ TRUE または ❌ FALSE を選択してください"; }',
+        'function renderCompletionScreen() { updateHeaderMeta(); const total = slides.length, cc = getCorrectCount(); const vc = slides.filter((s) => s.kind === "vocab" && selections[s.id] === s.correct).length; const tc = slides.filter((s) => s.kind === "tf" && selections[s.id] === s.answer).length; slideSectionTitleEl.textContent = "Quiz Complete! — Final Results"; nextSlideBtn.textContent = "Restart Quiz ↻"; feedbackBannerEl.textContent = "おつかれさまでした！Restart で最初からやり直せます"; slideStageEl.innerHTML = "<section class=\\"h-full bg-slate-900 border-2 border-slate-700 rounded-3xl p-6 shadow-xl flex flex-col items-center justify-center text-center gap-5\\"><div class=\\"bg-emerald-500/20 border-2 border-emerald-400 text-emerald-200 font-black text-lg px-5 py-1.5 rounded-full\\">Musicians of the Metro — Section 2 Complete</div><div><div class=\\"text-slate-300 font-extrabold text-xl\\">Final Score</div><div class=\\"text-6xl font-black text-sky-400\\">" + cc + " <span class=\\"text-3xl text-slate-400\\">/ " + total + "</span></div></div><div class=\\"grid grid-cols-2 gap-4 w-full max-w-xl\\"><div class=\\"bg-slate-800 border-2 border-sky-500/60 rounded-2xl p-4\\"><div class=\\"text-sky-300 font-extrabold\\">Part 1: Vocabulary</div><div class=\\"text-3xl font-black text-white mt-1\\">" + vc + " / " + RAW_VOCAB_ITEMS.length + "</div></div><div class=\\"bg-slate-800 border-2 border-amber-400/60 rounded-2xl p-4\\"><div class=\\"text-amber-300 font-extrabold\\">Part 2: True or False</div><div class=\\"text-3xl font-black text-white mt-1\\">" + tc + " / " + RAW_TF_ITEMS.length + "</div></div></div><button type=\\"button\\" id=\\"centerRestartBtn\\" class=\\"bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-2xl px-8 py-3 rounded-2xl\\">↻ Restart</button></section>"; document.getElementById("centerRestartBtn").addEventListener("click", resetQuiz); }',
+        'function renderCurrentSlide() { updateHeaderMeta(); const slide = slides[currentSlideIndex]; nextSlideBtn.textContent = (currentSlideIndex === slides.length - 1) ? "See Results →" : "Next Slide →"; if (slide.kind === "vocab") { slideSectionTitleEl.textContent = "Part 1: Vocabulary Check (A / B / C)"; renderVocabSlide(slide); } else { slideSectionTitleEl.textContent = "Part 2: True or False (CEFR A1)"; renderTfSlide(slide); } }',
+        'function resetQuiz() { selections = {}; currentSlideIndex = 0; isFinished = false; buildSessionSlides(); renderCurrentSlide(); }',
+        'nextSlideBtn.addEventListener("click", goToNextSlide);',
+        'resetAllBtn.addEventListener("click", resetQuiz);',
+        'muteBtn.addEventListener("click", () => { isMuted = !isMuted; muteBtn.textContent = isMuted ? "🔇" : "🔊"; });',
+        'resetQuiz();'
+      ].join('\n');
+
+      return [
+        '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">',
+        '<title>Musicians of the Metro — Section 2 (50-inch TV Slide Quiz)</title>',
+        '<script src="https://cdn.tailwindcss.com">' + END_SCRIPT,
+        '<style>html,body{font-family:"Inter","Noto Sans JP",sans-serif;background:#0f172a;color:#f8fafc;height:100vh;width:100vw;overflow:hidden;margin:0;padding:0;}.honbun-tv,.wayaku-tv{font-size:clamp(1.1rem,1.9vw,1.7rem);font-weight:800;line-height:1.3;}.statement-tv{font-size:clamp(1.35rem,2.3vw,2.05rem);font-weight:900;line-height:1.28;}</style>',
+        '</head><body class="h-screen w-screen overflow-hidden flex flex-col justify-between p-3 sm:p-5 select-none">',
+        '<header class="w-full max-w-7xl mx-auto bg-slate-900 border-2 border-slate-700 rounded-2xl px-5 py-3 shadow-lg shrink-0"><div class="flex items-center justify-between gap-4"><div class="min-w-0"><div class="flex items-center gap-3 flex-wrap"><span class="text-sky-400 font-black tracking-wider uppercase text-xs sm:text-sm">Musicians of the Metro — Section 2 A</span><span id="slideCounter" class="bg-slate-800 border border-slate-600 text-slate-200 font-black text-xs sm:text-sm px-3 py-0.5 rounded-full">Slide 1 / 13</span></div><h1 id="slideSectionTitle" class="text-lg sm:text-2xl font-black text-white truncate">Part 1: Vocabulary Check (A / B / C)</h1></div><div class="flex items-center gap-2.5 shrink-0"><div id="scoreDisplay" class="bg-slate-800 border-2 border-slate-600 rounded-xl px-3.5 py-1.5 text-base sm:text-xl font-black text-emerald-300">Score: 0 / 13</div><button type="button" id="muteBtn" class="bg-slate-800 hover:bg-slate-700 border-2 border-slate-600 text-white font-black text-lg w-11 h-11 rounded-xl flex items-center justify-center cursor-pointer">🔊</button><button type="button" id="resetAllBtn" class="bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm px-3.5 py-2 rounded-xl cursor-pointer">Reset</button></div></div><div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden mt-2.5"><div id="progressFill" class="h-full bg-sky-400 rounded-full transition-all duration-300" style="width:0%;"></div></div></header>',
+        '<main id="slideStage" class="w-full max-w-7xl mx-auto flex-1 min-h-0 my-2.5 flex flex-col justify-center"></main>',
+        '<footer class="w-full max-w-7xl mx-auto bg-slate-900 border-2 border-slate-700 rounded-2xl px-5 py-2.5 shadow-lg flex items-center justify-between gap-4 shrink-0"><div id="feedbackBanner" class="text-base sm:text-xl font-black text-slate-300 truncate">A / B / C から選択してください</div><button type="button" id="nextSlideBtn" class="bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-lg sm:text-2xl px-6 py-2.5 rounded-xl shrink-0 cursor-pointer">Next Slide →</button></footer>',
+        '<script>' + innerJs + END_SCRIPT,
+        '</body></html>'
+      ].join('');
+    }
+
+    const DEFAULT_QUEUE = [
+      {
+        id: 'html_metro_sec2_quiz',
+        type: 'html',
+        title: 'Musicians of the Metro — Section 2 (50-inch TV Slide Quiz)',
+        prompt: '',
+        hint: '',
+        teacherNote: '',
+        embedUrl: '',
+        htmlCode: buildDefaultMetroQuizHtml(),
+        fitToScreen: true,
+        liveSync: true,
+        hideAnswers: true,
+        lockTouch: true,
+        syncedSlideHtml: '',
+        slideLabel: '',
+        imageData: ''
+      },
+      {
+        id: 'q_metro_1',
+        type: 'text',
+        title: 'Q1. What do musicians of the metro play?',
+        prompt: 'Q1. What do musicians of the metro play?',
+        hint: 'Hint: They play a variety of ... (文①を参照)',
+        teacherNote: 'Answer: They play a variety of musical instruments.',
+        embedUrl: '',
+        htmlCode: '',
+        fitToScreen: false,
+        liveSync: false,
+        hideAnswers: true,
+        lockTouch: false,
+        imageData: ''
+      },
+      {
+        id: 'q_metro_2',
+        type: 'text',
+        title: 'Q2. Do you want to listen to live music at a train station? Why?',
+        prompt: 'Q2. Do you want to listen to live music at a train station? Why?',
+        hint: "Hint: Yes, I do. / No, I don't. Because it is ... (fun / relaxing / noisy)",
+        teacherNote: 'Sample Answer: Yes, I do. Because it is relaxing / fun.',
+        embedUrl: '',
+        htmlCode: '',
+        fitToScreen: false,
+        liveSync: false,
+        hideAnswers: true,
+        lockTouch: false,
+        imageData: ''
+      }
+    ];
+
+    // ==================== アプリケーション状態 ====================
+    const state = {
+      mode: 'teacher',
+      openedViaQr: false,
+      teacherStep: 'setup',
+      roomCode: 'METRO-2A',
+      editingIndex: null,
+      quickAddPending: false,
+      isAddingHtml: false,
+      qrCollapsed: false,
+      previewCollapsed: false,
+      hideNames: false,
+      queue: DEFAULT_QUEUE.slice(),
+      activeIndex: 0,
+      roomState: {
+        activeIndex: 0,
+        overlayOpen: false,
+        broadcastTimestamp: 0,
+        currentItem: null
+      },
+      studentsMap: {},
+      submissions: [],
+      focusedId: null,
+      htmlSync: {
+        teacherOnlyAnswers: true,
+        latestSnapshot: null,
+        isExpanded: false
+      },
+      student: {
+        joined: false,
+        id: '',
+        name: '',
+        number: '',
+        tool: 'pen',
+        color: '#0f172a',
+        size: 4.8,
+        bgMode: 'blank',
+        strokes: [],
+        currentStroke: null,
+        lastSeenBroadcastTs: 0,
+        overlayMinimized: false
+      }
+    };
+
+    // ==================== DOM参照 ====================
+    const els = {
+      bootErrorBanner: document.getElementById('boot-error-banner'),
+      appHeader: document.getElementById('app-header'),
+      syncBadge: document.getElementById('sync-status-badge'),
+      syncDot: document.getElementById('sync-status-dot'),
+      syncText: document.getElementById('sync-status-text'),
+      studentLoginSyncDot: document.getElementById('student-login-sync-dot'),
+      studentBarSyncDot: document.getElementById('student-bar-sync-dot'),
+      headerRoomCode: document.getElementById('header-room-code'),
+      headerModeLabel: document.getElementById('header-mode-label'),
+      navTeacherBtn: document.getElementById('nav-teacher-btn'),
+      navStudentBtn: document.getElementById('nav-student-btn'),
+      navOpenStudentTabBtn: document.getElementById('nav-open-student-tab-btn'),
+
+      toastBanner: document.getElementById('toast-banner'),
+      toastMessage: document.getElementById('toast-message'),
+      toastCloseBtn: document.getElementById('toast-close-btn'),
+
+      teacherSetupView: document.getElementById('teacher-setup-view'),
+      setupRoomInput: document.getElementById('setup-room-input'),
+      setupRegenRoomBtn: document.getElementById('setup-regen-room-btn'),
+      launchClassroomBtn: document.getElementById('launch-classroom-btn'),
+      builderHeading: document.getElementById('builder-heading'),
+      cancelEditBtn: document.getElementById('cancel-edit-btn'),
+      tabAddText: document.getElementById('tab-add-text'),
+      tabAddGslide: document.getElementById('tab-add-gslide'),
+      tabAddHtml: document.getElementById('tab-add-html'),
+      tabAddImage: document.getElementById('tab-add-image'),
+
+      addTextForm: document.getElementById('add-text-form'),
+      newQPrompt: document.getElementById('new-q-prompt'),
+      newQHint: document.getElementById('new-q-hint'),
+      newQTeacherNote: document.getElementById('new-q-teacher-note'),
+      submitTextBtn: document.getElementById('submit-text-btn'),
+
+      addGslideForm: document.getElementById('add-gslide-form'),
+      gslideUrlInput: document.getElementById('gslide-url-input'),
+      gslideTitleInput: document.getElementById('gslide-title-input'),
+      gslideRangeBox: document.getElementById('gslide-range-box'),
+      gslideRangeToggle: document.getElementById('gslide-range-toggle'),
+      gslideRangeFields: document.getElementById('gslide-range-fields'),
+      gslideRangeStart: document.getElementById('gslide-range-start'),
+      gslideRangeEnd: document.getElementById('gslide-range-end'),
+      submitGslideBtn: document.getElementById('submit-gslide-btn'),
+
+      addHtmlForm: document.getElementById('add-html-form'),
+      htmlFileInput: document.getElementById('html-file-input'),
+      importHtmlFileBtn: document.getElementById('import-html-file-btn'),
+      quickImportAddHtmlBtn: document.getElementById('quick-import-add-html-btn'),
+      htmlLoadedFileBadge: document.getElementById('html-loaded-file-badge'),
+      htmlTitleInput: document.getElementById('html-title-input'),
+      htmlCodeInput: document.getElementById('html-code-input'),
+      htmlFitScreenCheck: document.getElementById('html-fit-screen-check'),
+      htmlLiveSyncCheck: document.getElementById('html-live-sync-check'),
+      htmlHideAnswersCheck: document.getElementById('html-hide-answers-check'),
+      htmlLockTouchCheck: document.getElementById('html-lock-touch-check'),
+      step1HtmlPreviewWrap: document.getElementById('step1-html-preview-wrap'),
+      step1HtmlPreviewStage: document.getElementById('step1-html-preview-stage'),
+      step1HtmlPreviewScalebox: document.getElementById('step1-html-preview-scalebox'),
+      closeStep1HtmlPreviewBtn: document.getElementById('close-step1-html-preview-btn'),
+      step1HtmlPreviewIframe: document.getElementById('step1-html-preview-iframe'),
+      htmlFormError: document.getElementById('html-form-error'),
+      previewHtmlBtn: document.getElementById('preview-html-btn'),
+      submitHtmlBtn: document.getElementById('submit-html-btn'),
+
+      addImagePanel: document.getElementById('add-image-panel'),
+      imageDropzone: document.getElementById('image-dropzone'),
+      slideImageInput: document.getElementById('slide-image-input'),
+      setupQueueCount: document.getElementById('setup-queue-count'),
+      clearQueueBtn: document.getElementById('clear-queue-btn'),
+      setupQueueList: document.getElementById('setup-queue-list'),
+      setupQueueEmpty: document.getElementById('setup-queue-empty'),
+
+      teacherLiveView: document.getElementById('teacher-live-view'),
+      backToSetupBtn: document.getElementById('back-to-setup-btn'),
+      liveBroadcastPill: document.getElementById('live-broadcast-pill'),
+      liveBroadcastText: document.getElementById('live-broadcast-text'),
+      livePrevBtn: document.getElementById('live-prev-btn'),
+      liveNextBtn: document.getElementById('live-next-btn'),
+      liveReopenBtn: document.getElementById('live-reopen-btn'),
+      liveClearOverlayBtn: document.getElementById('live-clear-overlay-btn'),
+      liveQueuePills: document.getElementById('live-queue-pills'),
+      teacherPreviewBadge: document.getElementById('teacher-preview-badge'),
+      teacherPreviewTitle: document.getElementById('teacher-preview-title'),
+      toggleTeacherPreviewBtn: document.getElementById('toggle-teacher-preview-btn'),
+      teacherPreviewBody: document.getElementById('teacher-preview-body'),
+      tPrevTextBox: document.getElementById('t-prev-text-box'),
+      tPrevPrompt: document.getElementById('t-prev-prompt'),
+      tPrevHint: document.getElementById('t-prev-hint'),
+      tPrevNoteBox: document.getElementById('t-prev-note-box'),
+      tPrevNoteText: document.getElementById('t-prev-note-text'),
+      tPrevGslideBox: document.getElementById('t-prev-gslide-box'),
+      tPrevGslideIframe: document.getElementById('t-prev-gslide-iframe'),
+      tPrevHtmlBox: document.getElementById('t-prev-html-box'),
+      htmlSyncToolbar: document.getElementById('html-sync-toolbar'),
+      htmlSyncStatusBadge: document.getElementById('html-sync-status-badge'),
+      htmlTeacherOnlyAnswersCheck: document.getElementById('html-teacher-only-answers-check'),
+      htmlPushCurrentBtn: document.getElementById('html-push-current-btn'),
+      htmlExpandPreviewBtn: document.getElementById('html-expand-preview-btn'),
+      tPrevHtmlStage: document.getElementById('t-prev-html-stage'),
+      tPrevHtmlScalebox: document.getElementById('t-prev-html-scalebox'),
+      tPrevHtmlIframe: document.getElementById('t-prev-html-iframe'),
+      tPrevImageBox: document.getElementById('t-prev-image-box'),
+      tPrevImageEl: document.getElementById('t-prev-image-el'),
+
+      toggleQrCollapseBtn: document.getElementById('toggle-qr-collapse-btn'),
+      qrPanelBody: document.getElementById('qr-panel-body'),
+      teacherQrcode: document.getElementById('teacher-qrcode'),
+      enlargeQrBtn: document.getElementById('enlarge-qr-btn'),
+      liveRoomDisplay: document.getElementById('live-room-display'),
+      qrJoinedCount: document.getElementById('qr-joined-count'),
+      qrSubmissionCount: document.getElementById('qr-submission-count'),
+      copyStudentLinkBtn: document.getElementById('copy-student-link-btn'),
+      qrOpenStudentTabBtn: document.getElementById('qr-open-student-tab-btn'),
+      teacherCountLabel: document.getElementById('teacher-count-label'),
+      toggleNamesBtn: document.getElementById('toggle-names-btn'),
+      addDemoBtn: document.getElementById('add-demo-btn'),
+      emptyDemoBtn: document.getElementById('empty-demo-btn'),
+      clearAllAnswersBtn: document.getElementById('clear-all-answers-btn'),
+      teacherEmptyState: document.getElementById('teacher-empty-state'),
+      teacherAnswersGrid: document.getElementById('teacher-answers-grid'),
+
+      studentView: document.getElementById('student-view'),
+      studentLoginCard: document.getElementById('student-login-card'),
+      loginRoomBadge: document.getElementById('login-room-badge'),
+      studentLoginForm: document.getElementById('student-login-form'),
+      studentNameInput: document.getElementById('student-name-input'),
+      studentNumberInput: document.getElementById('student-number-input'),
+      studentJoinBtn: document.getElementById('student-join-btn'),
+      studentBackToTeacherLoginWrap: document.getElementById('student-back-to-teacher-login-wrap'),
+      studentBackToTeacherLoginBtn: document.getElementById('student-back-to-teacher-login-btn'),
+      studentBackToTeacherBarBtn: document.getElementById('student-back-to-teacher-bar-btn'),
+      studentBoardArea: document.getElementById('student-board-area'),
+      studentPromptBanner: document.getElementById('student-prompt-banner'),
+      studentPillBadge: document.getElementById('student-pill-badge'),
+      studentPromptText: document.getElementById('student-prompt-text'),
+      studentActiveName: document.getElementById('student-active-name'),
+      studentActiveNumber: document.getElementById('student-active-number'),
+      stylusIndicator: document.getElementById('stylus-indicator'),
+      studentChangeNameBtn: document.getElementById('student-change-name-btn'),
+      toolPenBtn: document.getElementById('tool-pen-btn'),
+      toolHighlighterBtn: document.getElementById('tool-highlighter-btn'),
+      toolEraserBtn: document.getElementById('tool-eraser-btn'),
+      colorSwatches: Array.from(document.querySelectorAll('.color-swatch')),
+      sizeBtns: Array.from(document.querySelectorAll('.size-btn')),
+      toggleBgBtn: document.getElementById('toggle-bg-btn'),
+      studentUndoBtn: document.getElementById('student-undo-btn'),
+      studentClearBtn: document.getElementById('student-clear-btn'),
+      studentCanvasWrapper: document.getElementById('student-canvas-wrapper'),
+      studentCanvas: document.getElementById('student-canvas'),
+      studentLastSentBadge: document.getElementById('student-last-sent-badge'),
+      studentSendBtn: document.getElementById('student-send-btn'),
+
+      qrModal: document.getElementById('qr-modal'),
+      qrModalCloseBtn: document.getElementById('qr-modal-close-btn'),
+      modalQrcode: document.getElementById('modal-qrcode'),
+      qrModalRoom: document.getElementById('qr-modal-room'),
+
+      focusModal: document.getElementById('focus-modal'),
+      focusModalTitle: document.getElementById('focus-modal-title'),
+      focusModalSubtitle: document.getElementById('focus-modal-subtitle'),
+      focusPrevBtn: document.getElementById('focus-prev-btn'),
+      focusNextBtn: document.getElementById('focus-next-btn'),
+      focusDeleteBtn: document.getElementById('focus-delete-btn'),
+      focusCloseBtn: document.getElementById('focus-close-btn'),
+      focusImage: document.getElementById('focus-image'),
+
+      studentQuestionOverlay: document.getElementById('student-question-overlay'),
+      overlayStepLabel: document.getElementById('overlay-step-label'),
+      overlayNewBadge: document.getElementById('overlay-new-badge'),
+      overlayTextContent: document.getElementById('overlay-text-content'),
+      overlayQuestionText: document.getElementById('overlay-question-text'),
+      overlayHintBox: document.getElementById('overlay-hint-box'),
+      overlayHintText: document.getElementById('overlay-hint-text'),
+      overlayGslideContent: document.getElementById('overlay-gslide-content'),
+      overlayGslideIframe: document.getElementById('overlay-gslide-iframe'),
+      overlayHtmlContent: document.getElementById('overlay-html-content'),
+      overlayHtmlStage: document.getElementById('overlay-html-stage'),
+      overlayHtmlScalebox: document.getElementById('overlay-html-scalebox'),
+      overlayHtmlIframe: document.getElementById('overlay-html-iframe'),
+      overlayHtmlShield: document.getElementById('overlay-html-shield'),
+      overlayImageContent: document.getElementById('overlay-image-content'),
+      overlaySlideImg: document.getElementById('overlay-slide-img'),
+      overlayMinimizeBtn: document.getElementById('overlay-minimize-btn'),
+
+      diagModal: document.getElementById('diag-modal'),
+      diagCloseBtn: document.getElementById('diag-close-btn'),
+      diagModeText: document.getElementById('diag-mode-text'),
+      diagSdkText: document.getElementById('diag-sdk-text'),
+      diagRestText: document.getElementById('diag-rest-text'),
+      diagHelpBox: document.getElementById('diag-help-box'),
+      diagTestBtn: document.getElementById('diag-test-btn'),
+      diagTestResult: document.getElementById('diag-test-result'),
+      diagDbUrlInput: document.getElementById('diag-db-url-input'),
+      diagSaveUrlBtn: document.getElementById('diag-save-url-btn'),
+      diagResetUrlBtn: document.getElementById('diag-reset-url-btn')
+    };
+
+    const studentCtx = els.studentCanvas.getContext('2d');
+
+    // ==================== 16:9 HTMLスライド自動スケーリング（見切れゼロ） ====================
+    function fitScaledIframe(stageContainer, scaleBox, iframe, enabled = true, virtualW = 1280, virtualH = 720) {
+      if (!stageContainer || !scaleBox || !iframe) return;
+      if (!enabled) {
+        scaleBox.style.width = '100%';
+        scaleBox.style.height = '100%';
+        iframe.style.width = '100%';
+        iframe.style.height = '100%';
+        iframe.style.transform = 'none';
+        iframe.style.transformOrigin = 'top left';
+        return;
+      }
+
+      const availW = stageContainer.clientWidth;
+      const availH = stageContainer.clientHeight;
+      if (availW <= 0 || availH <= 0) return;
+
+      const scale = Math.min(availW / virtualW, availH / virtualH);
+      scaleBox.style.width = Math.floor(virtualW * scale) + 'px';
+      scaleBox.style.height = Math.floor(virtualH * scale) + 'px';
+      iframe.style.width = virtualW + 'px';
+      iframe.style.height = virtualH + 'px';
+      iframe.style.transform = `scale(${scale})`;
+      iframe.style.transformOrigin = 'top left';
+    }
+
+    function refreshAllScaledIframes() {
+      // 生徒オーバーレイ
+      const activeRoomItem = state.roomState && state.roomState.currentItem;
+      if (activeRoomItem && activeRoomItem.type === 'html' && !els.studentQuestionOverlay.classList.contains('hidden')) {
+        fitScaledIframe(els.overlayHtmlStage, els.overlayHtmlScalebox, els.overlayHtmlIframe, activeRoomItem.fitToScreen !== false);
+      }
+      // 教員ライブプレビュー
+      const activeTeacherItem = state.queue[state.activeIndex];
+      if (activeTeacherItem && activeTeacherItem.type === 'html' && state.mode === 'teacher' && state.teacherStep === 'live') {
+        fitScaledIframe(els.tPrevHtmlStage, els.tPrevHtmlScalebox, els.tPrevHtmlIframe, activeTeacherItem.fitToScreen !== false);
+      }
+      // ステップ1 プレビュー
+      if (!els.step1HtmlPreviewWrap.classList.contains('hidden')) {
+        fitScaledIframe(els.step1HtmlPreviewStage, els.step1HtmlPreviewScalebox, els.step1HtmlPreviewIframe, els.htmlFitScreenCheck.checked);
+      }
+    }
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const stageObserver = new ResizeObserver(() => refreshAllScaledIframes());
+      [els.overlayHtmlStage, els.tPrevHtmlStage, els.step1HtmlPreviewStage].forEach((el) => {
+        if (el) stageObserver.observe(el);
+      });
+    }
+
+    // ==================== ユーティリティ ====================
+    function showToast(msg) {
+      els.toastMessage.textContent = msg;
+      els.toastBanner.classList.remove('hidden');
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => els.toastBanner.classList.add('hidden'), 3800);
+    }
+    els.toastCloseBtn.addEventListener('click', () => els.toastBanner.classList.add('hidden'));
+
+    function setSyncStatus(mode, text) {
+      els.syncText.textContent = text;
+      const dotCls = mode === 'live' ? 'bg-emerald-500' : mode === 'error' ? 'bg-rose-500' : 'bg-amber-500';
+      if (els.studentLoginSyncDot) els.studentLoginSyncDot.className = `w-2 h-2 rounded-full ${dotCls}`;
+      if (els.studentBarSyncDot) els.studentBarSyncDot.className = `w-2.5 h-2.5 rounded-full ${dotCls} shrink-0`;
+
+      if (mode === 'live') {
+        els.syncBadge.className = 'btn-tool inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-700/70 cursor-pointer';
+        els.syncDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+      } else if (mode === 'error') {
+        els.syncBadge.className = 'btn-tool inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300 border border-rose-300/70 dark:border-rose-700/70 cursor-pointer';
+        els.syncDot.className = 'w-2 h-2 rounded-full bg-rose-500';
+      } else {
+        els.syncBadge.className = 'btn-tool inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300/70 dark:border-amber-700/70 cursor-pointer';
+        els.syncDot.className = 'w-2 h-2 rounded-full bg-amber-500';
+      }
+    }
+
+    function updateSyncBadgeFromState() {
+      if (!isFirebaseConfigured) {
+        setSyncStatus('demo', 'ローカルデモモード');
+        els.diagModeText.textContent = 'ローカルデモモード';
+        return;
+      }
+      if (restHealthStatus === 'locked') {
+        setSyncStatus('error', '権限エラー (401)');
+        els.diagModeText.textContent = '権限エラー (HTTP 401)';
+        els.diagHelpBox.innerHTML = '<strong>🔒 Firebase のルールがロックされています (HTTP 401):</strong><br>Firebase Console → <strong>Realtime Database → ルール</strong> を開き、<code>".read": true</code> と <code>".write": true</code> に設定して <strong>公開</strong> を押してください。';
+        els.diagHelpBox.classList.remove('hidden');
+      } else if (restHealthStatus === 'not_found') {
+        setSyncStatus('error', 'URL未検出 (404)');
+        els.diagModeText.textContent = 'URL未検出 (HTTP 404)';
+        els.diagHelpBox.innerHTML = '<strong>⚠️ データベースURLが見つかりません (HTTP 404):</strong><br>Firebase Console → <strong>Realtime Database → データ</strong> の上部にある <code>.firebasedatabase.app</code> URLをコピーして下の欄に貼り付けて保存してください。';
+        els.diagHelpBox.classList.remove('hidden');
+      } else if (sdkConnected) {
+        setSyncStatus('live', 'Firebase ライブ接続中');
+        els.diagModeText.textContent = 'Firebase ライブ接続中（WebSocket）';
+        els.diagHelpBox.classList.add('hidden');
+      } else if (restHealthStatus === 'ok') {
+        setSyncStatus('live', 'Firebase HTTPS接続中');
+        els.diagModeText.textContent = 'Firebase HTTPS接続中（学校Wi-Fi対応）';
+        els.diagHelpBox.classList.add('hidden');
+      } else if (restHealthStatus === 'offline') {
+        setSyncStatus('demo', 'オフライン／通信エラー');
+        els.diagModeText.textContent = 'オフライン／通信エラー';
+        els.diagHelpBox.innerHTML = '<strong>🌐 ネットワーク接続エラー:</strong><br>Wi-Fi接続または学校のフィルタリング設定を確認し、もう一度テストを実行してください。';
+        els.diagHelpBox.classList.remove('hidden');
+      } else {
+        setSyncStatus('demo', '接続確認中...');
+        els.diagModeText.textContent = '接続確認中...';
+      }
+
+      els.diagSdkText.textContent = sdkConnected ? '接続済み' : '未接続（HTTPSで自動代替）';
+      els.diagRestText.textContent = restHealthStatus === 'ok' ? '正常 (HTTP 200)' : restHealthStatus === 'locked' ? '権限エラー (HTTP 401)' : restHealthStatus === 'not_found' ? 'URL未検出 (HTTP 404)' : restHealthStatus === 'offline' ? '通信エラー' : '確認中...';
+    }
+
+    function withTimeout(promise, ms = 2500) {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('REQUEST_TIMEOUT')), ms))
+      ]);
+    }
+
+    async function fetchWithTimeout(url, options = {}, ms = 8000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), ms);
+      try {
+        return await fetch(url, { ...options, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function normalizeRoomCode(raw) {
+      const cleaned = (raw || 'METRO-2A').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '-');
+      return cleaned || 'METRO-2A';
+    }
+
+    function getStudentJoinUrl() {
+      const base = window.location.origin + window.location.pathname;
+      const customParam = ACTIVE_DB_URL !== DEFAULT_FIREBASE_CONFIG.databaseURL
+        ? `&db=${encodeURIComponent(ACTIVE_DB_URL)}`
+        : '';
+      return `${base}?mode=student&room=${encodeURIComponent(state.roomCode)}${customParam}`;
+    }
+
+    function formatTime(ts) {
+      if (!ts) return '';
+      return new Date(ts).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+
+    function copyTextToClipboard(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('生徒用リンクをコピーしました');
+      } catch (_) {
+        showToast('コピーに失敗しました');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function extractTitleFromHtml(rawHtml, fallbackNum) {
+      const match = String(rawHtml || '').match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      if (match && match[1]) {
+        const cleaned = match[1].replace(/\s+/g, ' ').trim();
+        if (cleaned) return cleaned.slice(0, 80);
+      }
+      return `HTMLスライド #${fallbackNum}`;
+    }
+
+    function parseGoogleSlidesUrl(rawUrl, slideNumOverride = null) {
+      try {
+        const trimmed = rawUrl.trim();
+        const pubMatch = trimmed.match(/docs\.google\.com\/presentation\/d\/e\/([a-zA-Z0-9_-]+)/);
+        const stdMatch = trimmed.match(/docs\.google\.com\/presentation\/d\/([a-zA-Z0-9_-]+)/);
+        const hashMatch = trimmed.match(/#(slide=id\.[a-zA-Z0-9_]+)/);
+
+        let baseEmbed = '';
+        if (pubMatch) {
+          baseEmbed = `https://docs.google.com/presentation/d/e/${pubMatch[1]}/embed?start=false&loop=false&delayms=3000&rm=minimal`;
+        } else if (stdMatch) {
+          baseEmbed = `https://docs.google.com/presentation/d/${stdMatch[1]}/embed?start=false&loop=false&delayms=3000&rm=minimal`;
+        } else {
+          return null;
+        }
+
+        if (slideNumOverride !== null) return `${baseEmbed}#slide=id.p${slideNumOverride}`;
+        if (hashMatch) return `${baseEmbed}#${hashMatch[1]}`;
+        return baseEmbed;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function buildWidgetSrcdoc(rawHtml, hideAnswersOnStudent) {
+      const code = (rawHtml || '').trim();
+      const baseStyle = '<style>body{margin:12px;font-family:"Noto Sans JP",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#0f172a;background:#ffffff;}</style>';
+      const studentGuard = hideAnswersOnStudent
+        ? '<style>.answer,.answers,.solution,.solutions,[data-answer],#answer,.teacher-only,.hidden-answer,.correct-answer,[data-correct]{display:none!important;visibility:hidden!important;}button[data-answer],.reveal-btn,.show-answer,[data-reveal]{pointer-events:none!important;opacity:0.45!important;cursor:not-allowed!important;}</style>' +
+          '<script>document.addEventListener("DOMContentLoaded",function(){document.querySelectorAll("button[data-answer],.reveal-btn,.show-answer,[data-reveal]").forEach(function(b){b.setAttribute("disabled","disabled");});});' + END_SCRIPT
+        : '';
+
+      const isFullDocument = /<!doctype\s+html/i.test(code) || /<html[\s>]/i.test(code);
+      if (isFullDocument) {
+        let doc = code;
+        if (/<\/head>/i.test(doc)) return doc.replace(/<\/head>/i, baseStyle + studentGuard + '</head>');
+        if (/<body[\s>]/i.test(doc)) return doc.replace(/<body([\s>])/i, '<head>' + baseStyle + studentGuard + '</head><body$1');
+        return baseStyle + studentGuard + doc;
+      }
+      return '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">' + baseStyle + studentGuard + '</head><body>' + code + '</body></html>';
+    }
+
+    function buildTeacherSyncedSrcdoc(rawHtml, itemId) {
+      const code = (rawHtml || '').trim();
+      const safeItemId = JSON.stringify(itemId || '');
+      const bridgeJs = [
+        '(function(){',
+        'var ITEM_ID=' + safeItemId + ';',
+        'var lastSlideKey=null,resetCounter=0,navClickCounter=0,debounceTimer=null;',
+        'function getLabel(){var c=document.getElementById("slideCounter");if(c&&c.textContent.trim())return c.textContent.trim();var h=document.querySelector("h1,h2");if(h&&h.textContent.trim())return h.textContent.trim().slice(0,50);return "スライド";}',
+        'function getKey(){var c=document.getElementById("slideCounter");if(c)return c.textContent.trim()+"::r"+resetCounter;return "nav::"+navClickCounter+"::r"+resetCounter;}',
+        'function collectCss(){var p=[];document.querySelectorAll("head link[rel=\\"stylesheet\\"],head style").forEach(function(el){p.push(el.outerHTML);});return p.join("\\n");}',
+        'function captureHtml(){var cl=document.body.cloneNode(true);cl.querySelectorAll("script,[data-clw-bridge]").forEach(function(el){el.remove();});cl.querySelectorAll("#nextSlideBtn,#prevSlideBtn,#resetAllBtn,#muteBtn,#scoreDisplay,#centerRestartBtn,.teacher-only").forEach(function(el){el.remove();});cl.querySelectorAll("button,input,select,textarea,a").forEach(function(el){el.setAttribute("disabled","disabled");el.setAttribute("tabindex","-1");});return cl.innerHTML;}',
+        'function sendSnap(forceReason){var k=getKey();var r=forceReason||(lastSlideKey===null||k!==lastSlideKey?"slide_change":"interaction");lastSlideKey=k;try{window.parent.postMessage({type:"CLW_SLIDE_SNAPSHOT",itemId:ITEM_ID,reason:r,slideLabel:getLabel(),headCss:collectCss(),bodyClass:document.body.className||"",bodyStyle:document.body.getAttribute("style")||"",bodyHtml:captureHtml()},"*");}catch(_){}}',
+        'document.addEventListener("click",function(e){var b=e.target&&e.target.closest?e.target.closest("button,a"):null;if(!b)return;var id=(b.id||"").toLowerCase(),t=(b.textContent||"").trim();if(id==="resetallbtn"||id==="centerrestartbtn"||/restart|reset/i.test(t)){resetCounter+=1;}else if(!document.getElementById("slideCounter")&&/next|prev|back|forward|次|前|slide/i.test(t)){navClickCounter+=1;}clearTimeout(debounceTimer);debounceTimer=setTimeout(function(){sendSnap();},250);},true);',
+        'window.addEventListener("message",function(ev){if(ev.data&&ev.data.type==="CLW_CAPTURE_NOW")sendSnap(ev.data.reason||"manual");});',
+        '})();'
+      ].join('');
+      const bridgeTag = '<script data-clw-bridge="1">' + bridgeJs + END_SCRIPT;
+
+      if (/<\/body>/i.test(code)) return code.replace(/<\/body>/i, bridgeTag + '</body>');
+      return buildWidgetSrcdoc(code, false).replace(/<\/body>/i, bridgeTag + '</body>');
+    }
+
+    function buildStudentStaticSnapshotDoc(snap) {
+      const compactFitCss = '<style>html,body{width:100%!important;height:100%!important;overflow:hidden!important;margin:0!important;user-select:none!important;-webkit-user-select:none!important;}*{pointer-events:none!important;}</style>';
+      return '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">' +
+        (snap.headCss || '') + compactFitCss + '</head><body class="' +
+        String(snap.bodyClass || '').replace(/"/g, '&quot;') + '" style="' +
+        String(snap.bodyStyle || '').replace(/"/g, '&quot;') + '">' +
+        (snap.bodyHtml || '') + '</body></html>';
+    }
+
+    function captureSnapshotFromIframeDirect(iframeEl, itemId) {
+      try {
+        const doc = iframeEl.contentDocument;
+        if (!doc || !doc.body) return null;
+        const headCss = Array.from(doc.querySelectorAll('head link[rel="stylesheet"], head style'))
+          .map((el) => el.outerHTML)
+          .join('\n');
+        const cl = doc.body.cloneNode(true);
+        cl.querySelectorAll('script, [data-clw-bridge]').forEach((el) => el.remove());
+        cl.querySelectorAll('#nextSlideBtn, #prevSlideBtn, #resetAllBtn, #muteBtn, #scoreDisplay, #centerRestartBtn, .teacher-only').forEach((el) => el.remove());
+        cl.querySelectorAll('button, input, select, textarea, a').forEach((el) => {
+          el.setAttribute('disabled', 'disabled');
+          el.setAttribute('tabindex', '-1');
+        });
+        const counter = doc.getElementById('slideCounter');
+        const heading = doc.querySelector('h1, h2');
+        const slideLabel = (counter && counter.textContent.trim()) || (heading && heading.textContent.trim().slice(0, 50)) || 'スライド';
+        return {
+          itemId,
+          slideLabel,
+          headCss,
+          bodyClass: doc.body.className || '',
+          bodyStyle: doc.body.getAttribute('style') || '',
+          bodyHtml: cl.innerHTML
+        };
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function compressSlideImage(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = reject;
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = reject;
+          img.onload = () => {
+            const maxW = 1200;
+            const scale = img.width > maxW ? maxW / img.width : 1;
+            const w = Math.round(img.width * scale);
+            const h = Math.round(img.height * scale);
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', 0.78));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    // ==================== ハイブリッド Firebase 同期エンジン（WebSocket + HTTPS REST） ====================
+    function localStorageKey(room) { return `clw_v2_room_${room}`; }
+
+    function readLocalRoom(room) {
+      try {
+        const raw = localStorage.getItem(localStorageKey(room));
+        return raw ? JSON.parse(raw) : { state: null, students: {}, submissions: {} };
+      } catch (_) {
+        return { state: null, students: {}, submissions: {} };
+      }
+    }
+
+    function writeLocalRoom(room, data) {
+      try { localStorage.setItem(localStorageKey(room), JSON.stringify(data)); } catch (_) {}
+      if (localChannel) localChannel.postMessage({ type: 'room_update', room });
+      applyRoomSnapshot(data);
+    }
+
+    async function restHealthCheck() {
+      if (!isFirebaseConfigured) return;
+      try {
+        const res = await fetchWithTimeout(`${ACTIVE_DB_URL}/_health.json`, { method: 'GET', cache: 'no-store' }, 6000);
+        if (res.status === 200) restHealthStatus = 'ok';
+        else if (res.status === 401 || res.status === 403) restHealthStatus = 'locked';
+        else if (res.status === 404) restHealthStatus = 'not_found';
+        else restHealthStatus = 'offline';
+      } catch (_) {
+        restHealthStatus = 'offline';
+      }
+      updateSyncBadgeFromState();
+    }
+
+    async function restGetJson(path, timeoutMs = 6000) {
+      const res = await fetchWithTimeout(`${ACTIVE_DB_URL}/${path}.json`, { method: 'GET', cache: 'no-store' }, timeoutMs);
+      if (res.status === 401 || res.status === 403) { restHealthStatus = 'locked'; updateSyncBadgeFromState(); throw new Error('HTTP_401'); }
+      if (res.status === 404) { restHealthStatus = 'not_found'; updateSyncBadgeFromState(); throw new Error('HTTP_404'); }
+      if (!res.ok) throw new Error(`HTTP_${res.status}`);
+      if (restHealthStatus !== 'ok') { restHealthStatus = 'ok'; updateSyncBadgeFromState(); }
+      return await res.json();
+    }
+
+    async function restPutJson(path, payload, timeoutMs = 8000) {
+      const res = await fetchWithTimeout(
+        `${ACTIVE_DB_URL}/${path}.json`,
+        { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) },
+        timeoutMs
+      );
+      if (res.status === 401 || res.status === 403) { restHealthStatus = 'locked'; updateSyncBadgeFromState(); throw new Error('HTTP_401'); }
+      if (res.status === 404) { restHealthStatus = 'not_found'; updateSyncBadgeFromState(); throw new Error('HTTP_404'); }
+      if (!res.ok) throw new Error(`HTTP_${res.status}`);
+      if (restHealthStatus !== 'ok') { restHealthStatus = 'ok'; updateSyncBadgeFromState(); }
+      return true;
+    }
+
+    async function restDeletePath(path, timeoutMs = 8000) {
+      const res = await fetchWithTimeout(`${ACTIVE_DB_URL}/${path}.json`, { method: 'DELETE' }, timeoutMs);
+      if (res.status === 401 || res.status === 403) { restHealthStatus = 'locked'; updateSyncBadgeFromState(); throw new Error('HTTP_401'); }
+      if (!res.ok) throw new Error(`HTTP_${res.status}`);
+      return true;
+    }
+
+    async function hybridWrite(path, payload) {
+      if (!isFirebaseConfigured) return false;
+      if (rtdb && sdkConnected) {
+        try {
+          await withTimeout(set(ref(rtdb, path), payload), 2500);
+          return true;
+        } catch (_) {}
+      }
+      return await restPutJson(path, payload, 8000);
+    }
+
+    async function hybridRemove(path) {
+      if (!isFirebaseConfigured) return false;
+      if (rtdb && sdkConnected) {
+        try {
+          await withTimeout(remove(ref(rtdb, path)), 2500);
+          return true;
+        } catch (_) {}
+      }
+      return await restDeletePath(path, 8000);
+    }
+
+    function applyRoomSnapshot(data) {
+      const safe = data || { state: null, students: {}, submissions: {} };
+      state.roomState = safe.state || { activeIndex: 0, overlayOpen: false, broadcastTimestamp: 0, currentItem: null };
+      state.studentsMap = safe.students || {};
+      const subsObj = safe.submissions || {};
+      state.submissions = Object.keys(subsObj)
+        .map((k) => ({ ...subsObj[k], studentId: subsObj[k].studentId || k }))
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+      updateLiveBroadcastUI();
+      renderTeacherGrid();
+      updateFocusModalIfOpen();
+      updateStudentOverlayUI();
+    }
+
+    function startRestPoller() {
+      if (restPollTimer) { clearInterval(restPollTimer); restPollTimer = null; }
+      if (!isFirebaseConfigured) return;
+      restPollTimer = setInterval(async () => {
+        if (sdkConnected || document.hidden) return;
+        try {
+          const data = await restGetJson(`rooms/${state.roomCode}`, 5000);
+          applyRoomSnapshot(data);
+        } catch (_) {}
+      }, 1500);
+    }
+
+    function initBackend() {
+      els.diagDbUrlInput.value = ACTIVE_DB_URL;
+
+      if (isFirebaseConfigured) {
+        restHealthCheck();
+        try {
+          const app = initializeApp(FIREBASE_CONFIG);
+          rtdb = getDatabase(app);
+          onValue(ref(rtdb, '.info/connected'), (snap) => {
+            sdkConnected = snap.val() === true;
+            updateSyncBadgeFromState();
+          });
+        } catch (err) {
+          console.error('Firebase SDK初期化エラー:', err);
+          rtdb = null;
+          sdkConnected = false;
+        }
+        startRestPoller();
+      } else {
+        updateSyncBadgeFromState();
+      }
+
+      if (!isFirebaseConfigured && typeof BroadcastChannel !== 'undefined') {
+        localChannel = new BroadcastChannel('clw_v2_sync_channel');
+        localChannel.onmessage = (ev) => {
+          if (ev.data && ev.data.type === 'room_update' && ev.data.room === state.roomCode) {
+            applyRoomSnapshot(readLocalRoom(state.roomCode));
+          }
+        };
+      }
+      window.addEventListener('storage', (ev) => {
+        if (!isFirebaseConfigured && ev.key === localStorageKey(state.roomCode)) {
+          applyRoomSnapshot(readLocalRoom(state.roomCode));
+        }
+      });
+
+      subscribeToCurrentRoom();
+    }
+
+    function subscribeToCurrentRoom() {
+      activeUnsubs.forEach((u) => { try { u(); } catch (_) {} });
+      activeUnsubs = [];
+
+      if (isFirebaseConfigured) {
+        if (rtdb) {
+          const unsub = onValue(
+            ref(rtdb, `rooms/${state.roomCode}`),
+            (snap) => applyRoomSnapshot(snap.val()),
+            (err) => {
+              const msg = String(err && (err.code || err.message || err)).toUpperCase();
+              if (msg.includes('PERMISSION_DENIED')) { restHealthStatus = 'locked'; updateSyncBadgeFromState(); }
+            }
+          );
+          activeUnsubs.push(unsub);
+        }
+        restGetJson(`rooms/${state.roomCode}`, 5000).then((data) => applyRoomSnapshot(data)).catch(() => {});
+      } else {
+        applyRoomSnapshot(readLocalRoom(state.roomCode));
+      }
+    }
+
+    async function dbBroadcastRoomState(activeIndex, overlayOpen, itemObj) {
+      const payload = {
+        activeIndex,
+        overlayOpen,
+        broadcastTimestamp: Date.now(),
+        totalItems: state.queue.length,
+        currentItem: itemObj || null
+      };
+      try {
+        if (isFirebaseConfigured) {
+          await hybridWrite(`rooms/${state.roomCode}/state`, payload);
+        } else {
+          const data = readLocalRoom(state.roomCode);
+          data.state = payload;
+          writeLocalRoom(state.roomCode, data);
+        }
+        return true;
+      } catch (err) {
+        const code = String(err && err.message || '');
+        if (code === 'HTTP_401') showToast('権限エラー (HTTP 401): 上部のステータスから接続診断を確認してください');
+        else if (code === 'HTTP_404') showToast('URL未検出 (HTTP 404): 上部のステータスから接続診断を確認してください');
+        else showToast('スライドの配信に失敗しました');
+        return false;
+      }
+    }
+
+    async function dbRegisterStudent(studentId, name, number) {
+      const payload = { studentId, name, number: number || '', lastSeen: Date.now() };
+      try {
+        if (isFirebaseConfigured) await hybridWrite(`rooms/${state.roomCode}/students/${studentId}`, payload);
+        else {
+          const data = readLocalRoom(state.roomCode);
+          data.students = data.students || {};
+          data.students[studentId] = payload;
+          writeLocalRoom(state.roomCode, data);
+        }
+      } catch (_) {}
+    }
+
+    async function dbSaveSubmission({ studentId, studentName, studentNumber, imageData }) {
+      const existing = state.submissions.find((s) => s.studentId === studentId);
+      const payload = {
+        studentId,
+        studentName,
+        studentNumber: studentNumber || '',
+        imageData,
+        updatedAt: Date.now(),
+        updateCount: existing ? (existing.updateCount || 1) + 1 : 1
+      };
+      try {
+        if (isFirebaseConfigured) {
+          await hybridWrite(`rooms/${state.roomCode}/submissions/${studentId}`, payload);
+          return { ok: true };
+        } else {
+          const data = readLocalRoom(state.roomCode);
+          data.submissions = data.submissions || {};
+          data.submissions[studentId] = payload;
+          writeLocalRoom(state.roomCode, data);
+          return { ok: true };
+        }
+      } catch (err) {
+        return { ok: false, code: String(err && err.message || '') };
+      }
+    }
+
+    async function dbDeleteSubmission(studentId) {
+      try {
+        if (isFirebaseConfigured) await hybridRemove(`rooms/${state.roomCode}/submissions/${studentId}`);
+        else {
+          const data = readLocalRoom(state.roomCode);
+          if (data.submissions) delete data.submissions[studentId];
+          writeLocalRoom(state.roomCode, data);
+        }
+      } catch (_) {
+        showToast('削除に失敗しました');
+      }
+    }
+
+    async function dbClearAllSubmissions() {
+      try {
+        if (isFirebaseConfigured) await hybridRemove(`rooms/${state.roomCode}/submissions`);
+        else {
+          const data = readLocalRoom(state.roomCode);
+          data.submissions = {};
+          writeLocalRoom(state.roomCode, data);
+        }
+      } catch (_) {
+        showToast('一括消去に失敗しました');
+      }
+    }
+
+    // ==================== QRコード & 画面切り替え ====================
+    function renderQRCodes() {
+      const url = getStudentJoinUrl();
+      els.headerRoomCode.textContent = state.roomCode;
+      els.setupRoomInput.value = state.roomCode;
+      els.liveRoomDisplay.textContent = state.roomCode;
+      els.qrModalRoom.textContent = state.roomCode;
+      els.loginRoomBadge.textContent = state.roomCode;
+
+      if (typeof window.QRCode === 'undefined') {
+        els.teacherQrcode.textContent = url;
+        els.modalQrcode.textContent = url;
+        return;
+      }
+      els.teacherQrcode.innerHTML = '';
+      new window.QRCode(els.teacherQrcode, { text: url, width: 196, height: 196, colorDark: '#0f172a', colorLight: '#ffffff', correctLevel: window.QRCode.CorrectLevel.M });
+      els.modalQrcode.innerHTML = '';
+      new window.QRCode(els.modalQrcode, { text: url, width: 280, height: 280, colorDark: '#0f172a', colorLight: '#ffffff', correctLevel: window.QRCode.CorrectLevel.M });
+    }
+
+    function updateViewVisibility() {
+      const isTeacher = state.mode === 'teacher';
+      const isSetup = isTeacher && state.teacherStep === 'setup';
+      const isLive = isTeacher && state.teacherStep === 'live';
+
+      els.appHeader.classList.toggle('hidden', !isTeacher);
+      els.teacherSetupView.classList.toggle('hidden', !isSetup);
+      els.teacherLiveView.classList.toggle('hidden', !isLive);
+      els.studentView.classList.toggle('hidden', isTeacher);
+
+      const showBackToTeacher = !isTeacher && !state.openedViaQr;
+      els.studentBackToTeacherLoginWrap.classList.toggle('hidden', !showBackToTeacher);
+      els.studentBackToTeacherBarBtn.classList.toggle('hidden', !showBackToTeacher);
+
+      if (isSetup) {
+        els.headerModeLabel.textContent = 'ステップ 1: 授業・問題の準備';
+        els.studentQuestionOverlay.classList.add('hidden');
+        renderSetupQueue();
+      } else if (isLive) {
+        els.headerModeLabel.textContent = 'ステップ 2: ライブモニター';
+        els.studentQuestionOverlay.classList.add('hidden');
+        renderQRCodes();
+        renderTeacherLiveController();
+        renderTeacherGrid();
+        requestAnimationFrame(() => refreshAllScaledIframes());
+      } else {
+        els.headerModeLabel.textContent = '生徒用ホワイトボード';
+        els.loginRoomBadge.textContent = state.roomCode;
+        if (state.student.joined) {
+          updateStudentOverlayUI();
+          requestAnimationFrame(() => {
+            resizeStudentCanvas();
+            refreshAllScaledIframes();
+          });
+        }
+      }
+
+      els.navTeacherBtn.className = isTeacher
+        ? 'btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 text-white'
+        : 'btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800';
+      els.navStudentBtn.className = !isTeacher
+        ? 'btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 text-white'
+        : 'btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800';
+    }
+
+    // ==================== ステップ 1: コンテンツ追加 ====================
+    function setBuilderTab(tab) {
+      const tabs = [
+        { key: 'text', btn: els.tabAddText, panel: els.addTextForm },
+        { key: 'gslide', btn: els.tabAddGslide, panel: els.addGslideForm },
+        { key: 'html', btn: els.tabAddHtml, panel: els.addHtmlForm },
+        { key: 'image', btn: els.tabAddImage, panel: els.addImagePanel }
+      ];
+      tabs.forEach((t) => {
+        const active = t.key === tab;
+        t.btn.setAttribute('aria-selected', String(active));
+        t.btn.className = active
+          ? 'builder-tab btn-tool py-2.5 px-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-xs'
+          : 'builder-tab btn-tool py-2.5 px-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800';
+        t.panel.classList.toggle('hidden', !active);
+      });
+    }
+
+    function clearHtmlFormError() {
+      els.htmlFormError.textContent = '';
+      els.htmlFormError.classList.add('hidden');
+    }
+
+    function showHtmlFormError(msg) {
+      els.htmlFormError.textContent = msg;
+      els.htmlFormError.classList.remove('hidden');
+    }
+
+    function resetEditMode() {
+      state.editingIndex = null;
+      els.builderHeading.textContent = '問題・スライドを追加';
+      els.cancelEditBtn.classList.add('hidden');
+      els.submitTextBtn.textContent = '＋ 授業キューに追加';
+      els.submitGslideBtn.textContent = '＋ Googleスライドを追加';
+      els.submitHtmlBtn.textContent = '＋ HTMLスライドを追加';
+      els.gslideRangeBox.classList.remove('hidden');
+      els.newQPrompt.value = '';
+      els.newQHint.value = '';
+      els.newQTeacherNote.value = '';
+      els.gslideUrlInput.value = '';
+      els.gslideTitleInput.value = '';
+      els.htmlTitleInput.value = '';
+      els.htmlCodeInput.value = '';
+      els.htmlFitScreenCheck.checked = true;
+      els.htmlLiveSyncCheck.checked = true;
+      els.htmlHideAnswersCheck.checked = true;
+      els.htmlLockTouchCheck.checked = true;
+      els.htmlLoadedFileBadge.classList.add('hidden');
+      els.step1HtmlPreviewWrap.classList.add('hidden');
+      clearHtmlFormError();
+    }
+
+    function startEditingQueueItem(idx) {
+      const item = state.queue[idx];
+      if (!item || item.type === 'image') return;
+      state.editingIndex = idx;
+      els.builderHeading.textContent = `#${idx + 1} を編集中`;
+      els.cancelEditBtn.classList.remove('hidden');
+
+      if (item.type === 'text') {
+        setBuilderTab('text');
+        els.newQPrompt.value = item.prompt || '';
+        els.newQHint.value = item.hint || '';
+        els.newQTeacherNote.value = item.teacherNote || '';
+        els.submitTextBtn.textContent = '💾 変更を保存';
+      } else if (item.type === 'gslide') {
+        setBuilderTab('gslide');
+        els.gslideUrlInput.value = item.embedUrl || '';
+        els.gslideTitleInput.value = item.title || '';
+        els.gslideRangeToggle.checked = false;
+        els.gslideRangeFields.classList.add('hidden');
+        els.gslideRangeBox.classList.add('hidden');
+        els.submitGslideBtn.textContent = '💾 変更を保存';
+      } else if (item.type === 'html') {
+        setBuilderTab('html');
+        els.htmlTitleInput.value = item.title || '';
+        els.htmlCodeInput.value = item.htmlCode || '';
+        els.htmlFitScreenCheck.checked = item.fitToScreen !== false;
+        els.htmlLiveSyncCheck.checked = item.liveSync !== false;
+        els.htmlHideAnswersCheck.checked = item.hideAnswers !== false;
+        els.htmlLockTouchCheck.checked = item.lockTouch !== false;
+        clearHtmlFormError();
+        els.submitHtmlBtn.textContent = '💾 変更を保存';
+      }
+    }
+
+    function handleAddHtmlWidget() {
+      if (state.isAddingHtml) return;
+      state.isAddingHtml = true;
+      try {
+        clearHtmlFormError();
+        const htmlCode = (els.htmlCodeInput.value || '').trim();
+        if (!htmlCode) {
+          const msg = 'HTMLコードを入力するか、.htmlファイルを選択してください';
+          showHtmlFormError(msg);
+          showToast(msg);
+          els.htmlCodeInput.focus();
+          return;
+        }
+
+        const nextNum = state.editingIndex !== null ? state.editingIndex + 1 : state.queue.length + 1;
+        const title = (els.htmlTitleInput.value || '').trim() || extractTitleFromHtml(htmlCode, nextNum);
+
+        const payload = {
+          id: state.editingIndex !== null ? state.queue[state.editingIndex].id : 'html_' + Date.now(),
+          type: 'html',
+          title,
+          prompt: '',
+          hint: '',
+          teacherNote: '',
+          embedUrl: '',
+          htmlCode,
+          fitToScreen: Boolean(els.htmlFitScreenCheck.checked),
+          liveSync: Boolean(els.htmlLiveSyncCheck.checked),
+          hideAnswers: Boolean(els.htmlHideAnswersCheck.checked),
+          lockTouch: Boolean(els.htmlLockTouchCheck.checked),
+          syncedSlideHtml: '',
+          slideLabel: '',
+          imageData: ''
+        };
+
+        if (state.editingIndex !== null) {
+          state.queue[state.editingIndex] = payload;
+          resetEditMode();
+          renderSetupQueue();
+          showToast(`「${title}」を更新しました`);
+        } else {
+          state.queue.push(payload);
+          els.htmlTitleInput.value = '';
+          els.htmlCodeInput.value = '';
+          els.htmlLoadedFileBadge.classList.add('hidden');
+          els.step1HtmlPreviewWrap.classList.add('hidden');
+          renderSetupQueue();
+          if (els.setupQueueList.lastElementChild) {
+            els.setupQueueList.lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+          showToast(`「${title}」を授業キューに追加しました`);
+        }
+      } finally {
+        state.isAddingHtml = false;
+      }
+    }
+
+    function typeBadgeInfo(type) {
+      if (type === 'gslide') return { label: 'Googleスライド', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' };
+      if (type === 'html') return { label: 'HTMLスライド', cls: 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300' };
+      if (type === 'image') return { label: '画像', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' };
+      return { label: 'テキスト', cls: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200' };
+    }
+
+    function renderSetupQueue() {
+      els.setupQueueCount.textContent = String(state.queue.length);
+      els.setupQueueList.innerHTML = '';
+      els.setupQueueEmpty.classList.toggle('hidden', state.queue.length > 0);
+
+      state.queue.forEach((item, idx) => {
+        const row = document.createElement('div');
+        row.className = 'subtle-panel rounded-2xl p-3 flex items-center gap-3';
+
+        if (item.type === 'image' && item.imageData) {
+          const thumb = document.createElement('img');
+          thumb.src = item.imageData;
+          thumb.alt = item.title;
+          thumb.className = 'w-14 h-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0 bg-white';
+          row.appendChild(thumb);
+        } else {
+          const num = document.createElement('div');
+          num.className = 'w-9 h-9 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center font-extrabold text-xs shrink-0';
+          num.textContent = `#${idx + 1}`;
+          row.appendChild(num);
+        }
+
+        const info = document.createElement('div');
+        info.className = 'flex-1 min-w-0';
+        const badgeMeta = typeBadgeInfo(item.type);
+        const topLine = document.createElement('div');
+        topLine.className = 'flex items-center gap-1.5 flex-wrap mb-0.5';
+
+        const badge = document.createElement('span');
+        badge.className = `px-2 py-0.5 rounded-md text-[10px] font-extrabold ${badgeMeta.cls}`;
+        badge.textContent = badgeMeta.label;
+        topLine.appendChild(badge);
+
+        if (idx === 0) {
+          const firstTag = document.createElement('span');
+          firstTag.className = 'px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300';
+          firstTag.textContent = '開始時に自動表示';
+          topLine.appendChild(firstTag);
+        }
+
+        const titleEl = document.createElement('p');
+        titleEl.className = 'text-xs sm:text-sm font-bold truncate';
+        titleEl.textContent = item.title || item.prompt;
+
+        info.appendChild(topLine);
+        info.appendChild(titleEl);
+        if (item.teacherNote) {
+          const noteEl = document.createElement('p');
+          noteEl.className = 'text-[11px] text-amber-700 dark:text-amber-300 truncate';
+          noteEl.textContent = `🔒 ${item.teacherNote}`;
+          info.appendChild(noteEl);
+        }
+        row.appendChild(info);
+
+        const actions = document.createElement('div');
+        actions.className = 'flex items-center gap-1 shrink-0';
+
+        if (item.type !== 'image') {
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.textContent = '編集';
+          editBtn.className = 'btn-tool px-2 h-7 rounded-lg text-[11px] font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800';
+          editBtn.addEventListener('click', () => startEditingQueueItem(idx));
+          actions.appendChild(editBtn);
+        }
+
+        const upBtn = document.createElement('button');
+        upBtn.type = 'button';
+        upBtn.textContent = '↑';
+        upBtn.disabled = idx === 0;
+        upBtn.className = 'btn-tool w-7 h-7 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 disabled:opacity-30';
+        upBtn.addEventListener('click', () => {
+          resetEditMode();
+          [state.queue[idx - 1], state.queue[idx]] = [state.queue[idx], state.queue[idx - 1]];
+          renderSetupQueue();
+        });
+
+        const downBtn = document.createElement('button');
+        downBtn.type = 'button';
+        downBtn.textContent = '↓';
+        downBtn.disabled = idx === state.queue.length - 1;
+        downBtn.className = 'btn-tool w-7 h-7 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 disabled:opacity-30';
+        downBtn.addEventListener('click', () => {
+          resetEditMode();
+          [state.queue[idx + 1], state.queue[idx]] = [state.queue[idx], state.queue[idx + 1]];
+          renderSetupQueue();
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.textContent = '✕';
+        delBtn.className = 'btn-tool w-7 h-7 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50';
+        delBtn.addEventListener('click', () => {
+          resetEditMode();
+          state.queue.splice(idx, 1);
+          if (state.activeIndex >= state.queue.length) state.activeIndex = Math.max(0, state.queue.length - 1);
+          renderSetupQueue();
+        });
+
+        actions.appendChild(upBtn);
+        actions.appendChild(downBtn);
+        actions.appendChild(delBtn);
+        row.appendChild(actions);
+        els.setupQueueList.appendChild(row);
+      });
+    }
+
+    // ==================== ステップ 2: ライブモニター & スライド同期 ====================
+    async function broadcastIndexToStudents(index, overlayOpen = true) {
+      if (state.queue.length === 0) {
+        await dbBroadcastRoomState(0, false, null);
+        return;
+      }
+      const clamped = Math.max(0, Math.min(state.queue.length - 1, index));
+      state.activeIndex = clamped;
+      const item = state.queue[clamped];
+
+      if (overlayOpen && item.type === 'html' && item.liveSync) {
+        state.htmlSync.latestSnapshot = null;
+        els.tPrevHtmlIframe.dataset.loadedId = '';
+        renderTeacherLiveController();
+        // 初期フォールバックを即座に配信し、600ms後にコンパイル済みスナップショットで更新
+        await dbBroadcastRoomState(clamped, true, { ...item, syncVersion: Date.now() });
+        return;
+      }
+
+      renderTeacherLiveController();
+      await dbBroadcastRoomState(clamped, overlayOpen, item);
+    }
+
+    async function pushHtmlSnapshotToStudents(item, snap) {
+      const syncedDoc = buildStudentStaticSnapshotDoc(snap);
+      const sanitizedItem = {
+        ...item,
+        syncedSlideHtml: syncedDoc,
+        slideLabel: snap.slideLabel || item.title,
+        syncVersion: Date.now()
+      };
+      await dbBroadcastRoomState(state.activeIndex, true, sanitizedItem);
+    }
+
+    function renderTeacherLiveController() {
+      els.liveQueuePills.innerHTML = '';
+      const hasItems = state.queue.length > 0;
+      els.livePrevBtn.disabled = !hasItems || state.activeIndex <= 0;
+      els.liveNextBtn.disabled = !hasItems || state.activeIndex >= state.queue.length - 1;
+      els.livePrevBtn.style.opacity = els.livePrevBtn.disabled ? '0.45' : '1';
+      els.liveNextBtn.style.opacity = els.liveNextBtn.disabled ? '0.45' : '1';
+      els.liveReopenBtn.disabled = !hasItems;
+
+      if (!hasItems) {
+        els.teacherPreviewBadge.textContent = '空';
+        els.teacherPreviewTitle.textContent = '問題がありません。「← 問題を編集」から追加してください。';
+        els.tPrevTextBox.classList.add('hidden');
+        els.tPrevGslideBox.classList.add('hidden');
+        els.tPrevHtmlBox.classList.add('hidden');
+        els.tPrevImageBox.classList.add('hidden');
+        return;
+      }
+
+      if (state.activeIndex >= state.queue.length) state.activeIndex = 0;
+
+      state.queue.forEach((item, idx) => {
+        const active = idx === state.activeIndex;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = active
+          ? 'btn-tool px-3 py-1.5 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shrink-0'
+          : 'btn-tool px-3 py-1.5 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white hover:bg-slate-100 dark:bg-slate-800 shrink-0';
+        const icon = item.type === 'gslide' ? '📊' : item.type === 'html' ? '💻' : item.type === 'image' ? '🖼️' : '📝';
+        btn.textContent = `#${idx + 1} ${icon} ${item.title || item.prompt}`.slice(0, 32);
+        btn.addEventListener('click', () => {
+          broadcastIndexToStudents(idx, true);
+          showToast(`#${idx + 1} を全生徒のiPadに送信しました`);
+        });
+        els.liveQueuePills.appendChild(btn);
+      });
+
+      const current = state.queue[state.activeIndex];
+      const badgeMeta = typeBadgeInfo(current.type);
+      els.teacherPreviewBadge.textContent = `#${state.activeIndex + 1} / ${state.queue.length} • ${badgeMeta.label}`;
+      els.teacherPreviewBadge.className = `px-2.5 py-0.5 rounded-md text-xs font-extrabold shrink-0 ${badgeMeta.cls}`;
+      els.teacherPreviewTitle.textContent = current.title || current.prompt;
+
+      els.tPrevTextBox.classList.toggle('hidden', current.type !== 'text');
+      els.tPrevGslideBox.classList.toggle('hidden', current.type !== 'gslide');
+      els.tPrevHtmlBox.classList.toggle('hidden', current.type !== 'html');
+      els.tPrevImageBox.classList.toggle('hidden', current.type !== 'image');
+
+      if (current.type === 'text') {
+        els.tPrevPrompt.textContent = current.prompt;
+        els.tPrevHint.textContent = current.hint || '';
+        els.tPrevHint.classList.toggle('hidden', !current.hint);
+        els.tPrevNoteText.textContent = current.teacherNote || '';
+        els.tPrevNoteBox.classList.toggle('hidden', !current.teacherNote);
+      } else if (current.type === 'gslide') {
+        if (els.tPrevGslideIframe.dataset.loaded !== current.embedUrl) {
+          els.tPrevGslideIframe.src = current.embedUrl;
+          els.tPrevGslideIframe.dataset.loaded = current.embedUrl;
+        }
+      } else if (current.type === 'html') {
+        const isLiveSync = Boolean(current.liveSync);
+        els.htmlSyncToolbar.classList.toggle('hidden', !isLiveSync);
+        requestAnimationFrame(() => {
+          fitScaledIframe(els.tPrevHtmlStage, els.tPrevHtmlScalebox, els.tPrevHtmlIframe, current.fitToScreen !== false);
+        });
+        if (isLiveSync) {
+          if (els.tPrevHtmlIframe.dataset.loadedId !== current.id) {
+            els.htmlSyncStatusBadge.textContent = '📡 生徒iPad同期準備中...';
+            els.tPrevHtmlIframe.onload = () => {
+              fitScaledIframe(els.tPrevHtmlStage, els.tPrevHtmlScalebox, els.tPrevHtmlIframe, current.fitToScreen !== false);
+              setTimeout(async () => {
+                const activeItem = state.queue[state.activeIndex];
+                if (!activeItem || activeItem.id !== current.id || state.teacherStep !== 'live') return;
+                const snap = captureSnapshotFromIframeDirect(els.tPrevHtmlIframe, current.id);
+                if (snap) {
+                  state.htmlSync.latestSnapshot = snap;
+                  await pushHtmlSnapshotToStudents(activeItem, snap);
+                  els.htmlSyncStatusBadge.textContent = `📡 生徒iPad同期中: ${snap.slideLabel}`;
+                }
+              }, 600);
+            };
+            els.tPrevHtmlIframe.srcdoc = buildTeacherSyncedSrcdoc(current.htmlCode || '', current.id);
+            els.tPrevHtmlIframe.dataset.loadedId = current.id;
+          }
+        } else {
+          els.tPrevHtmlIframe.onload = () => {
+            fitScaledIframe(els.tPrevHtmlStage, els.tPrevHtmlScalebox, els.tPrevHtmlIframe, current.fitToScreen !== false);
+          };
+          els.tPrevHtmlIframe.dataset.loadedId = '';
+          els.tPrevHtmlIframe.srcdoc = buildWidgetSrcdoc(current.htmlCode || '', false);
+        }
+      } else if (current.type === 'image') {
+        els.tPrevImageEl.src = current.imageData;
+      }
+    }
+
+    function updateLiveBroadcastUI() {
+      const rs = state.roomState;
+      if (rs && rs.overlayOpen && rs.currentItem) {
+        els.liveBroadcastText.textContent = `生徒画面に配信中: #${(rs.activeIndex || 0) + 1} ${rs.currentItem.slideLabel || rs.currentItem.title || rs.currentItem.prompt}`;
+        els.liveBroadcastPill.classList.remove('hidden');
+      } else {
+        els.liveBroadcastPill.classList.add('hidden');
+      }
+    }
+
+    function displayStudentTitle(sub, idx) {
+      if (state.hideNames) return sub.studentNumber ? `番号 ${sub.studentNumber}` : `回答 #${idx + 1}`;
+      return sub.studentNumber ? `${sub.studentName}（${sub.studentNumber}）` : sub.studentName;
+    }
+
+    function renderTeacherGrid() {
+      const joinedCount = Object.keys(state.studentsMap || {}).length;
+      const subCount = state.submissions.length;
+      els.qrJoinedCount.textContent = String(joinedCount);
+      els.qrSubmissionCount.textContent = String(subCount);
+      els.teacherCountLabel.textContent = `${subCount}件`;
+      els.teacherAnswersGrid.innerHTML = '';
+
+      if (subCount === 0) {
+        els.teacherEmptyState.classList.remove('hidden');
+        return;
+      }
+      els.teacherEmptyState.classList.add('hidden');
+
+      state.submissions.forEach((sub, idx) => {
+        const card = document.createElement('article');
+        card.className = 'surface-card rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col cursor-pointer';
+        card.addEventListener('click', () => openFocusModal(sub.studentId));
+
+        const header = document.createElement('div');
+        header.className = 'px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 bg-slate-50/80 dark:bg-slate-800/70';
+
+        const left = document.createElement('div');
+        left.className = 'min-w-0';
+        const titleRow = document.createElement('div');
+        titleRow.className = 'flex items-center gap-1.5';
+
+        const nameEl = document.createElement('h3');
+        nameEl.className = 'text-sm font-extrabold truncate';
+        nameEl.textContent = displayStudentTitle(sub, idx);
+        titleRow.appendChild(nameEl);
+
+        if ((sub.updateCount || 1) > 1) {
+          const badge = document.createElement('span');
+          badge.className = 'px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[10px] font-bold shrink-0';
+          badge.textContent = '更新';
+          titleRow.appendChild(badge);
+        }
+
+        const timeEl = document.createElement('p');
+        timeEl.className = 'text-[11px] text-slate-500 dark:text-slate-400';
+        timeEl.textContent = formatTime(sub.updatedAt);
+        left.appendChild(titleRow);
+        left.appendChild(timeEl);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-tool px-2 py-1 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50 shrink-0';
+        delBtn.textContent = '削除';
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          dbDeleteSubmission(sub.studentId);
+          showToast('回答を削除しました');
+        });
+
+        header.appendChild(left);
+        header.appendChild(delBtn);
+
+        const imgWrap = document.createElement('div');
+        imgWrap.className = 'w-full aspect-[16/10] bg-white flex items-center justify-center overflow-hidden p-1';
+        const img = document.createElement('img');
+        img.src = sub.imageData;
+        img.alt = `${displayStudentTitle(sub, idx)}のホワイトボード`;
+        img.className = 'w-full h-full object-contain';
+        imgWrap.appendChild(img);
+
+        card.appendChild(header);
+        card.appendChild(imgWrap);
+        els.teacherAnswersGrid.appendChild(card);
+      });
+    }
+
+    function openFocusModal(studentId) {
+      state.focusedId = studentId;
+      updateFocusModalIfOpen();
+      els.focusModal.classList.remove('hidden');
+    }
+
+    function updateFocusModalIfOpen() {
+      if (!state.focusedId) return;
+      const idx = state.submissions.findIndex((s) => s.studentId === state.focusedId);
+      if (idx === -1) { closeFocusModal(); return; }
+      const sub = state.submissions[idx];
+      els.focusModalTitle.textContent = displayStudentTitle(sub, idx);
+      els.focusModalSubtitle.textContent = `${idx + 1} / ${state.submissions.length} • 送信時刻: ${formatTime(sub.updatedAt)}`;
+      els.focusImage.src = sub.imageData;
+      els.focusPrevBtn.disabled = idx === 0;
+      els.focusNextBtn.disabled = idx === state.submissions.length - 1;
+      els.focusPrevBtn.style.opacity = idx === 0 ? '0.4' : '1';
+      els.focusNextBtn.style.opacity = idx === state.submissions.length - 1 ? '0.4' : '1';
+    }
+
+    function closeFocusModal() {
+      state.focusedId = null;
+      els.focusModal.classList.add('hidden');
+    }
+
+    async function addDemoAnswer() {
+      const demos = [
+        { name: '佐藤 健太', num: '1A-05', text: 'They play a variety of\nmusical instruments.', color: '#0f172a' },
+        { name: '鈴木 美咲', num: '1A-12', text: 'An accordion player\nplays a typical chanson.', color: '#2563eb' },
+        { name: '高橋 蓮', num: '1A-19', text: 'Classical or Latin music!', color: '#dc2626' },
+        { name: '田中 陽菜', num: '1A-24', text: 'Yes, I do.\nBecause it is relaxing!', color: '#16a34a' }
+      ];
+      const pick = demos[Math.floor(Math.random() * demos.length)];
+      const off = document.createElement('canvas');
+      off.width = 800; off.height = 500;
+      const ctx = off.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 800, 500);
+      ctx.fillStyle = pick.color;
+      ctx.font = 'bold 42px "Inter", "Noto Sans JP", sans-serif';
+      pick.text.split('\n').forEach((line, i) => ctx.fillText(line, 64, 190 + i * 85));
+
+      await dbSaveSubmission({
+        studentId: 'demo_' + Date.now(),
+        studentName: pick.name,
+        studentNumber: pick.num,
+        imageData: off.toDataURL('image/jpeg', 0.72)
+      });
+      showToast('テスト回答を追加しました');
+    }
+
+    // ==================== 生徒用スライドオーバーレイ（全画面自動フィット） ====================
+    function updateStudentOverlayUI() {
+      const rs = state.roomState;
+      const item = rs && rs.overlayOpen ? rs.currentItem : null;
+
+      if (!item) {
+        els.studentPromptBanner.classList.add('hidden');
+        els.studentQuestionOverlay.classList.add('hidden');
+        els.overlayGslideIframe.src = 'about:blank';
+        els.overlayGslideIframe.dataset.loadedUrl = '';
+        state.student.overlayMinimized = false;
+        return;
+      }
+
+      const slideNumber = (rs.activeIndex || 0) + 1;
+      const totalLabel = item.slideLabel
+        ? `${item.slideLabel} — ${item.title || 'スライド'}`
+        : (rs.totalItems ? `スライド／問題 ${slideNumber} / ${rs.totalItems}` : `スライド／問題 #${slideNumber}`);
+      els.overlayStepLabel.textContent = totalLabel;
+      els.studentPillBadge.textContent = item.slideLabel ? item.slideLabel : `#${slideNumber}`;
+      els.studentPromptText.textContent = item.title || item.prompt || 'スライド';
+
+      els.overlayTextContent.classList.toggle('hidden', item.type !== 'text');
+      els.overlayGslideContent.classList.toggle('hidden', item.type !== 'gslide');
+      els.overlayHtmlContent.classList.toggle('hidden', item.type !== 'html');
+      els.overlayImageContent.classList.toggle('hidden', item.type !== 'image');
+
+      if (item.type === 'text') {
+        els.overlayQuestionText.textContent = item.prompt || item.title;
+        els.overlayHintText.textContent = item.hint || '';
+        els.overlayHintBox.classList.toggle('hidden', !item.hint);
+      } else if (item.type === 'gslide') {
+        if (els.overlayGslideIframe.dataset.loadedUrl !== item.embedUrl) {
+          els.overlayGslideIframe.src = item.embedUrl;
+          els.overlayGslideIframe.dataset.loadedUrl = item.embedUrl;
+        }
+      } else if (item.type === 'html') {
+        const shouldFit = item.fitToScreen !== false;
+        if (item.syncedSlideHtml) {
+          const srcdocKey = `snap_${item.id}_${rs.broadcastTimestamp || 0}_${item.syncVersion || 0}`;
+          if (els.overlayHtmlIframe.dataset.loadedKey !== srcdocKey) {
+            els.overlayHtmlIframe.setAttribute('sandbox', '');
+            els.overlayHtmlIframe.onload = () => fitScaledIframe(els.overlayHtmlStage, els.overlayHtmlScalebox, els.overlayHtmlIframe, shouldFit);
+            els.overlayHtmlIframe.srcdoc = item.syncedSlideHtml;
+            els.overlayHtmlIframe.dataset.loadedKey = srcdocKey;
+          }
+          els.overlayHtmlShield.classList.toggle('hidden', item.lockTouch === false);
+        } else {
+          const srcdocKey = `raw_${item.id}_${item.hideAnswers ? '1' : '0'}`;
+          if (els.overlayHtmlIframe.dataset.loadedKey !== srcdocKey) {
+            els.overlayHtmlIframe.setAttribute('sandbox', 'allow-scripts allow-forms');
+            els.overlayHtmlIframe.onload = () => fitScaledIframe(els.overlayHtmlStage, els.overlayHtmlScalebox, els.overlayHtmlIframe, shouldFit);
+            els.overlayHtmlIframe.srcdoc = buildWidgetSrcdoc(item.htmlCode || '', item.hideAnswers !== false);
+            els.overlayHtmlIframe.dataset.loadedKey = srcdocKey;
+          }
+          els.overlayHtmlShield.classList.toggle('hidden', !item.lockTouch);
+        }
+      } else if (item.type === 'image') {
+        els.overlaySlideImg.src = item.imageData;
+      }
+
+      if (state.mode !== 'student' || !state.student.joined) {
+        els.studentQuestionOverlay.classList.add('hidden');
+        return;
+      }
+
+      const broadcastTs = rs.broadcastTimestamp || 1;
+      if (broadcastTs !== state.student.lastSeenBroadcastTs) {
+        state.student.lastSeenBroadcastTs = broadcastTs;
+        state.student.overlayMinimized = false;
+        els.overlayNewBadge.classList.remove('hidden');
+      }
+
+      if (state.student.overlayMinimized) {
+        els.studentQuestionOverlay.classList.add('hidden');
+        els.studentPromptBanner.classList.remove('hidden');
+      } else {
+        els.studentPromptBanner.classList.add('hidden');
+        els.studentQuestionOverlay.classList.remove('hidden');
+        if (item.type === 'html') {
+          requestAnimationFrame(() => {
+            fitScaledIframe(els.overlayHtmlStage, els.overlayHtmlScalebox, els.overlayHtmlIframe, item.fitToScreen !== false);
+          });
+        }
+      }
+    }
+
+    // ==================== 生徒用ホワイトボードキャンバス ====================
+    const LOGICAL_W = 1000;
+    const LOGICAL_H = 625;
+
+    function resizeStudentCanvas() {
+      const rect = els.studentCanvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      els.studentCanvas.width = Math.round(rect.width * dpr);
+      els.studentCanvas.height = Math.round(rect.height * dpr);
+      studentCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      renderStudentStrokes();
+    }
+
+    function renderStrokesToContext(ctx, cssW, cssH, strokes) {
+      ctx.save();
+      ctx.clearRect(0, 0, cssW, cssH);
+      const scale = Math.min(cssW / LOGICAL_W, cssH / LOGICAL_H);
+      const offsetX = (cssW - LOGICAL_W * scale) / 2;
+      const offsetY = (cssH - LOGICAL_H * scale) / 2;
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(scale, scale);
+
+      for (let i = 0; i < strokes.length; i++) {
+        const s = strokes[i];
+        if (!s.points || s.points.length === 0) continue;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        if (s.tool === 'eraser') {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = 'rgba(0,0,0,1)';
+          ctx.lineWidth = s.size * 3.5;
+        } else if (s.tool === 'highlighter') {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 0.34;
+          ctx.strokeStyle = s.color;
+          ctx.lineWidth = s.size * 2.8;
+        } else {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = s.color;
+          ctx.lineWidth = s.size;
+        }
+
+        ctx.beginPath();
+        const pts = s.points;
+        if (pts.length === 1) {
+          ctx.moveTo(pts[0].x, pts[0].y);
+          ctx.lineTo(pts[0].x + 0.01, pts[0].y + 0.01);
+        } else {
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let j = 1; j < pts.length - 1; j++) {
+            const mx = (pts[j].x + pts[j + 1].x) / 2;
+            const my = (pts[j].y + pts[j + 1].y) / 2;
+            ctx.quadraticCurveTo(pts[j].x, pts[j].y, mx, my);
+          }
+          const last = pts[pts.length - 1];
+          ctx.lineTo(last.x, last.y);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function renderStudentStrokes() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cssW = els.studentCanvas.width / dpr;
+      const cssH = els.studentCanvas.height / dpr;
+      if (cssW <= 0 || cssH <= 0) return;
+      studentCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      renderStrokesToContext(studentCtx, cssW, cssH, state.student.strokes);
+    }
+
+    function clientToLogical(clientX, clientY) {
+      const rect = els.studentCanvas.getBoundingClientRect();
+      const scale = Math.min(rect.width / LOGICAL_W, rect.height / LOGICAL_H);
+      const offsetX = (rect.width - LOGICAL_W * scale) / 2;
+      const offsetY = (rect.height - LOGICAL_H * scale) / 2;
+      return {
+        x: Math.max(0, Math.min(LOGICAL_W, (clientX - rect.left - offsetX) / scale)),
+        y: Math.max(0, Math.min(LOGICAL_H, (clientY - rect.top - offsetY) / scale))
+      };
+    }
+
+    function exportStudentCanvasDataUrl() {
+      const outW = 800, outH = 500;
+      const off = document.createElement('canvas');
+      off.width = outW; off.height = outH;
+      const ctx = off.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outW, outH);
+
+      if (state.student.bgMode === 'lined') {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 1;
+        for (let y = 50; y < outH; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(outW, y); ctx.stroke(); }
+      } else if (state.student.bgMode === 'grid') {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+        ctx.lineWidth = 1;
+        for (let x = 40; x < outW; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, outH); ctx.stroke(); }
+        for (let y = 40; y < outH; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(outW, y); ctx.stroke(); }
+      }
+
+      const inkCanvas = document.createElement('canvas');
+      inkCanvas.width = outW; inkCanvas.height = outH;
+      renderStrokesToContext(inkCanvas.getContext('2d'), outW, outH, state.student.strokes);
+      ctx.drawImage(inkCanvas, 0, 0);
+      return off.toDataURL('image/jpeg', 0.72);
+    }
+
+    let isDrawing = false;
+    let activePointerId = null;
+
+    els.studentCanvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (activePointerId !== null && activePointerId !== e.pointerId) return;
+      e.preventDefault();
+      isDrawing = true;
+      activePointerId = e.pointerId;
+      try { els.studentCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+
+      els.stylusIndicator.textContent = e.pointerType === 'pen' ? 'Apple Pencil 入力中' : e.pointerType === 'touch' ? 'タッチ入力中' : 'マウス入力中';
+      const pt = clientToLogical(e.clientX, e.clientY);
+      const pressure = typeof e.pressure === 'number' && e.pressure > 0 ? e.pressure : 0.5;
+      const strokeWidth = state.student.tool === 'pen' && e.pointerType === 'pen'
+        ? Math.max(1.8, state.student.size * (0.65 + pressure * 0.7))
+        : state.student.size;
+
+      const stroke = { tool: state.student.tool, color: state.student.color, size: strokeWidth, points: [pt] };
+      state.student.currentStroke = stroke;
+      state.student.strokes.push(stroke);
+      renderStudentStrokes();
+    });
+
+    els.studentCanvas.addEventListener('pointermove', (e) => {
+      if (!isDrawing || e.pointerId !== activePointerId || !state.student.currentStroke) return;
+      e.preventDefault();
+      const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+      for (let i = 0; i < events.length; i++) {
+        state.student.currentStroke.points.push(clientToLogical(events[i].clientX, events[i].clientY));
+      }
+      renderStudentStrokes();
+    });
+
+    function endStroke(e) {
+      if (!isDrawing || e.pointerId !== activePointerId) return;
+      e.preventDefault();
+      isDrawing = false;
+      activePointerId = null;
+      state.student.currentStroke = null;
+    }
+    els.studentCanvas.addEventListener('pointerup', endStroke);
+    els.studentCanvas.addEventListener('pointercancel', endStroke);
+
+    // ==================== 接続診断モーダルイベント ====================
+    els.syncBadge.addEventListener('click', () => {
+      updateSyncBadgeFromState();
+      els.diagModal.classList.remove('hidden');
+    });
+    els.diagCloseBtn.addEventListener('click', () => els.diagModal.classList.add('hidden'));
+    els.diagModal.addEventListener('click', (e) => { if (e.target === els.diagModal) els.diagModal.classList.add('hidden'); });
+
+    els.diagTestBtn.addEventListener('click', async () => {
+      els.diagTestBtn.disabled = true;
+      els.diagTestResult.classList.remove('hidden');
+      els.diagTestResult.textContent = '接続テスト中...\n' + ACTIVE_DB_URL;
+      const t0 = performance.now();
+      try {
+        await restPutJson('_connection_test', { ok: true, ts: Date.now() }, 6000);
+        const readBack = await restGetJson('_connection_test', 6000);
+        const ms = Math.round(performance.now() - t0);
+        els.diagTestResult.textContent = `✅ 接続成功（${ms}ms）\n読み書きともに正常です！\n確認時刻: ${formatTime(readBack && readBack.ts)}`;
+        restHealthStatus = 'ok';
+        updateSyncBadgeFromState();
+      } catch (err) {
+        const code = String(err && err.message || err);
+        els.diagTestResult.textContent = `❌ 接続失敗: ${code}\nURL: ${ACTIVE_DB_URL}`;
+      } finally {
+        els.diagTestBtn.disabled = false;
+      }
+    });
+
+    els.diagSaveUrlBtn.addEventListener('click', () => {
+      const nextUrl = sanitizeDatabaseUrl(els.diagDbUrlInput.value);
+      if (!nextUrl || !nextUrl.startsWith('https://')) {
+        showToast('https:// で始まる有効なFirebase URLを入力してください');
+        return;
+      }
+      try { localStorage.setItem('clw_custom_db_url', nextUrl); } catch (_) {}
+      window.location.reload();
+    });
+
+    els.diagResetUrlBtn.addEventListener('click', () => {
+      try { localStorage.removeItem('clw_custom_db_url'); } catch (_) {}
+      window.location.reload();
+    });
+
+    // ==================== メインイベントリスナー ====================
+    els.navTeacherBtn.addEventListener('click', () => { state.mode = 'teacher'; updateViewVisibility(); });
+    els.navStudentBtn.addEventListener('click', () => { state.mode = 'student'; updateViewVisibility(); });
+    els.studentBackToTeacherLoginBtn.addEventListener('click', () => { state.mode = 'teacher'; updateViewVisibility(); });
+    els.studentBackToTeacherBarBtn.addEventListener('click', () => { state.mode = 'teacher'; updateViewVisibility(); });
+
+    function openStudentPreviewTab() {
+      const win = window.open(getStudentJoinUrl(), '_blank', 'noopener,noreferrer');
+      if (!win) showToast('ポップアップがブロックされました。リンクをコピーして別タブで開いてください。');
+    }
+    els.navOpenStudentTabBtn.addEventListener('click', openStudentPreviewTab);
+    els.qrOpenStudentTabBtn.addEventListener('click', openStudentPreviewTab);
+
+    els.setupRoomInput.addEventListener('change', () => {
+      state.roomCode = normalizeRoomCode(els.setupRoomInput.value);
+      els.setupRoomInput.value = state.roomCode;
+      els.headerRoomCode.textContent = state.roomCode;
+      subscribeToCurrentRoom();
+    });
+    els.setupRegenRoomBtn.addEventListener('click', () => {
+      state.roomCode = `CLASS-${Math.floor(100 + Math.random() * 900)}`;
+      els.setupRoomInput.value = state.roomCode;
+      els.headerRoomCode.textContent = state.roomCode;
+      subscribeToCurrentRoom();
+      showToast(`ルームコードを ${state.roomCode} に変更しました`);
+    });
+    els.launchClassroomBtn.addEventListener('click', async () => {
+      resetEditMode();
+      state.roomCode = normalizeRoomCode(els.setupRoomInput.value);
+      state.teacherStep = 'live';
+      state.activeIndex = 0;
+      subscribeToCurrentRoom();
+      updateViewVisibility();
+      await broadcastIndexToStudents(0, true);
+      showToast('授業を開始しました！QRコードを表示し、1枚目を生徒に配信しました');
+    });
+
+    els.tabAddText.addEventListener('click', () => setBuilderTab('text'));
+    els.tabAddGslide.addEventListener('click', () => setBuilderTab('gslide'));
+    els.tabAddHtml.addEventListener('click', () => setBuilderTab('html'));
+    els.tabAddImage.addEventListener('click', () => setBuilderTab('image'));
+    els.cancelEditBtn.addEventListener('click', resetEditMode);
+
+    els.addTextForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const prompt = els.newQPrompt.value.trim();
+      const hint = els.newQHint.value.trim();
+      const teacherNote = els.newQTeacherNote.value.trim();
+      if (!prompt) { showToast('問題文を入力してください'); els.newQPrompt.focus(); return; }
+
+      const payload = {
+        id: state.editingIndex !== null ? state.queue[state.editingIndex].id : 'q_' + Date.now(),
+        type: 'text', title: prompt, prompt, hint, teacherNote, embedUrl: '', htmlCode: '', fitToScreen: false, liveSync: false, hideAnswers: true, lockTouch: false, imageData: ''
+      };
+      if (state.editingIndex !== null) {
+        state.queue[state.editingIndex] = payload;
+        resetEditMode();
+        showToast('テキスト問題を更新しました');
+      } else {
+        state.queue.push(payload);
+        els.newQPrompt.value = ''; els.newQHint.value = ''; els.newQTeacherNote.value = '';
+        showToast('テキスト問題を追加しました');
+      }
+      renderSetupQueue();
+    });
+
+    els.gslideRangeToggle.addEventListener('change', () => {
+      els.gslideRangeFields.classList.toggle('hidden', !els.gslideRangeToggle.checked);
+    });
+    els.addGslideForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const rawUrl = els.gslideUrlInput.value.trim();
+      const customTitle = els.gslideTitleInput.value.trim() || 'Googleスライド';
+      if (!rawUrl) { showToast('GoogleスライドのURLを入力してください'); els.gslideUrlInput.focus(); return; }
+
+      if (state.editingIndex !== null) {
+        const embedUrl = parseGoogleSlidesUrl(rawUrl);
+        if (!embedUrl) { showToast('有効なGoogleスライドのURLを入力してください'); return; }
+        state.queue[state.editingIndex] = { ...state.queue[state.editingIndex], title: customTitle, embedUrl };
+        resetEditMode(); renderSetupQueue(); showToast('Googleスライドを更新しました'); return;
+      }
+
+      if (els.gslideRangeToggle.checked) {
+        const start = Math.max(1, parseInt(els.gslideRangeStart.value, 10) || 1);
+        const end = Math.max(start, Math.min(start + 29, parseInt(els.gslideRangeEnd.value, 10) || start));
+        if (!parseGoogleSlidesUrl(rawUrl, start)) { showToast('有効なGoogleスライドのURLを入力してください'); return; }
+        for (let p = start; p <= end; p++) {
+          state.queue.push({ id: `gs_${Date.now()}_${p}`, type: 'gslide', title: `${customTitle}（スライド ${p}）`, prompt: '', hint: '', teacherNote: '', embedUrl: parseGoogleSlidesUrl(rawUrl, p), htmlCode: '', fitToScreen: false, liveSync: false, hideAnswers: true, lockTouch: true, imageData: '' });
+        }
+        showToast(`Googleスライド ${end - start + 1}枚を追加しました`);
+      } else {
+        const embedUrl = parseGoogleSlidesUrl(rawUrl);
+        if (!embedUrl) { showToast('有効なGoogleスライドのURLを入力してください'); return; }
+        state.queue.push({ id: 'gs_' + Date.now(), type: 'gslide', title: customTitle, prompt: '', hint: '', teacherNote: '', embedUrl, htmlCode: '', fitToScreen: false, liveSync: false, hideAnswers: true, lockTouch: true, imageData: '' });
+        showToast('Googleスライドを追加しました');
+      }
+      els.gslideUrlInput.value = ''; els.gslideTitleInput.value = '';
+      renderSetupQueue();
+    });
+
+    els.importHtmlFileBtn.addEventListener('click', () => { state.quickAddPending = false; els.htmlFileInput.click(); });
+    els.quickImportAddHtmlBtn.addEventListener('click', () => { state.quickAddPending = true; els.htmlFileInput.click(); });
+    els.htmlFileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) { state.quickAddPending = false; return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const content = String(reader.result || '');
+        els.htmlCodeInput.value = content;
+        clearHtmlFormError();
+        const extracted = extractTitleFromHtml(content, state.queue.length + 1);
+        const fileBase = file.name.replace(/\.[^.]+$/, '');
+        if (!els.htmlTitleInput.value.trim()) {
+          els.htmlTitleInput.value = extracted.startsWith('HTMLスライド #') ? fileBase : extracted;
+        }
+        const kb = Math.max(1, Math.round(file.size / 1024));
+        els.htmlLoadedFileBadge.textContent = `📄 ${file.name}（${kb} KB 読込済）`;
+        els.htmlLoadedFileBadge.classList.remove('hidden');
+
+        if (state.quickAddPending) {
+          state.quickAddPending = false;
+          handleAddHtmlWidget();
+        } else {
+          showToast(`${file.name} を読み込みました。「＋ HTMLスライドを追加」を押してキューに追加してください`);
+        }
+      };
+      reader.onerror = () => { state.quickAddPending = false; showToast('ファイルの読み込みに失敗しました'); };
+      reader.readAsText(file, 'UTF-8');
+      e.target.value = '';
+    });
+
+    els.previewHtmlBtn.addEventListener('click', () => {
+      const htmlCode = (els.htmlCodeInput.value || '').trim();
+      if (!htmlCode) {
+        const msg = 'プレビューするHTMLコードを入力または読み込んでください';
+        showHtmlFormError(msg); showToast(msg); els.htmlCodeInput.focus(); return;
+      }
+      clearHtmlFormError();
+      els.step1HtmlPreviewWrap.classList.remove('hidden');
+      els.step1HtmlPreviewIframe.onload = () => {
+        fitScaledIframe(els.step1HtmlPreviewStage, els.step1HtmlPreviewScalebox, els.step1HtmlPreviewIframe, els.htmlFitScreenCheck.checked);
+      };
+      els.step1HtmlPreviewIframe.srcdoc = buildWidgetSrcdoc(htmlCode, false);
+      requestAnimationFrame(() => {
+        fitScaledIframe(els.step1HtmlPreviewStage, els.step1HtmlPreviewScalebox, els.step1HtmlPreviewIframe, els.htmlFitScreenCheck.checked);
+      });
+    });
+    els.htmlFitScreenCheck.addEventListener('change', () => refreshAllScaledIframes());
+    els.closeStep1HtmlPreviewBtn.addEventListener('click', () => els.step1HtmlPreviewWrap.classList.add('hidden'));
+    els.submitHtmlBtn.addEventListener('click', () => handleAddHtmlWidget());
+    els.addHtmlForm.addEventListener('submit', (e) => { e.preventDefault(); handleAddHtmlWidget(); });
+
+    async function handleImageFiles(fileList) {
+      const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/'));
+      if (files.length === 0) return;
+      for (const file of files) {
+        try {
+          const dataUrl = await compressSlideImage(file);
+          state.queue.push({ id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, type: 'image', title: file.name.replace(/\.[^.]+$/, ''), prompt: '', hint: '', teacherNote: '', embedUrl: '', htmlCode: '', fitToScreen: false, liveSync: false, hideAnswers: true, lockTouch: true, imageData: dataUrl });
+        } catch (err) { console.error('画像圧縮エラー:', err); }
+      }
+      renderSetupQueue();
+      showToast(`${files.length}枚のスライド画像を追加しました`);
+    }
+    els.imageDropzone.addEventListener('click', () => els.slideImageInput.click());
+    els.slideImageInput.addEventListener('change', (e) => { handleImageFiles(e.target.files); e.target.value = ''; });
+    els.imageDropzone.addEventListener('dragover', (e) => { e.preventDefault(); els.imageDropzone.classList.add('dropzone-active'); });
+    els.imageDropzone.addEventListener('dragleave', () => els.imageDropzone.classList.remove('dropzone-active'));
+    els.imageDropzone.addEventListener('drop', (e) => { e.preventDefault(); els.imageDropzone.classList.remove('dropzone-active'); handleImageFiles(e.dataTransfer.files); });
+    els.clearQueueBtn.addEventListener('click', () => { resetEditMode(); state.queue = []; state.activeIndex = 0; renderSetupQueue(); });
+
+    // ステップ2 ライブ操作
+    els.backToSetupBtn.addEventListener('click', () => { state.teacherStep = 'setup'; updateViewVisibility(); });
+    els.livePrevBtn.addEventListener('click', async () => {
+      if (state.activeIndex > 0) { await broadcastIndexToStudents(state.activeIndex - 1, true); showToast(`#${state.activeIndex + 1} を全生徒に送信しました`); }
+    });
+    els.liveNextBtn.addEventListener('click', async () => {
+      if (state.activeIndex < state.queue.length - 1) { await broadcastIndexToStudents(state.activeIndex + 1, true); showToast(`#${state.activeIndex + 1} を全生徒に送信しました`); }
+    });
+    els.liveReopenBtn.addEventListener('click', async () => {
+      const current = state.queue[state.activeIndex];
+      if (current && current.type === 'html' && current.liveSync) {
+        const snap = captureSnapshotFromIframeDirect(els.tPrevHtmlIframe, current.id) || state.htmlSync.latestSnapshot;
+        if (snap) {
+          state.htmlSync.latestSnapshot = snap;
+          await pushHtmlSnapshotToStudents(current, snap);
+        } else {
+          await broadcastIndexToStudents(state.activeIndex, true);
+        }
+      } else {
+        await broadcastIndexToStudents(state.activeIndex, true);
+      }
+      showToast('全生徒のiPadにスライドを再表示しました');
+    });
+    els.liveClearOverlayBtn.addEventListener('click', async () => {
+      await dbBroadcastRoomState(state.activeIndex, false, null);
+      showToast('生徒画面のスライドを隠しました');
+    });
+    els.toggleTeacherPreviewBtn.addEventListener('click', () => {
+      state.previewCollapsed = !state.previewCollapsed;
+      els.teacherPreviewBody.classList.toggle('hidden', state.previewCollapsed);
+      els.toggleTeacherPreviewBtn.textContent = state.previewCollapsed ? 'プレビューを表示' : 'プレビューを隠す';
+      if (!state.previewCollapsed) requestAnimationFrame(() => refreshAllScaledIframes());
+    });
+
+    els.htmlTeacherOnlyAnswersCheck.addEventListener('change', () => {
+      state.htmlSync.teacherOnlyAnswers = els.htmlTeacherOnlyAnswersCheck.checked;
+    });
+    els.htmlPushCurrentBtn.addEventListener('click', async () => {
+      const current = state.queue[state.activeIndex];
+      if (!current) return;
+      const snap = captureSnapshotFromIframeDirect(els.tPrevHtmlIframe, current.id) || state.htmlSync.latestSnapshot;
+      if (!snap) { showToast('送信できるスライド画面がまだありません'); return; }
+      state.htmlSync.latestSnapshot = snap;
+      await pushHtmlSnapshotToStudents(current, snap);
+      els.htmlSyncStatusBadge.textContent = `📡 生徒iPad同期中（解答表示）: ${snap.slideLabel}`;
+      showToast('現在の画面（解答含む）を全生徒のiPadに送信しました');
+    });
+    els.htmlExpandPreviewBtn.addEventListener('click', () => {
+      state.htmlSync.isExpanded = !state.htmlSync.isExpanded;
+      els.tPrevHtmlStage.className = state.htmlSync.isExpanded
+        ? 'w-full mx-auto aspect-video min-h-[420px] max-h-[76vh] rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-950 flex items-center justify-center transition-all'
+        : 'w-full max-w-4xl mx-auto aspect-video min-h-[260px] max-h-[460px] rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-950 flex items-center justify-center transition-all';
+      els.htmlExpandPreviewBtn.textContent = state.htmlSync.isExpanded ? '🗗 標準サイズに戻す' : '⛶ 拡大表示';
+      requestAnimationFrame(() => refreshAllScaledIframes());
+    });
+
+    window.addEventListener('message', async (event) => {
+      const data = event.data;
+      if (!data || data.type !== 'CLW_SLIDE_SNAPSHOT') return;
+      if (state.mode !== 'teacher' || state.teacherStep !== 'live') return;
+      const current = state.queue[state.activeIndex];
+      if (!current || current.type !== 'html' || !current.liveSync || current.id !== data.itemId) return;
+
+      state.htmlSync.latestSnapshot = data;
+      if (data.reason === 'slide_change' || data.reason === 'manual') {
+        await pushHtmlSnapshotToStudents(current, data);
+        els.htmlSyncStatusBadge.textContent = `📡 生徒iPad同期中: ${data.slideLabel}`;
+      } else if (data.reason === 'interaction') {
+        if (state.htmlSync.teacherOnlyAnswers) {
+          els.htmlSyncStatusBadge.textContent = '🔒 教員側で解答表示中（生徒iPadは未解答のまま）';
+        } else {
+          await pushHtmlSnapshotToStudents(current, data);
+          els.htmlSyncStatusBadge.textContent = `📡 生徒iPad同期中（解答表示）: ${data.slideLabel}`;
+        }
+      }
+    });
+
+    els.toggleQrCollapseBtn.addEventListener('click', () => {
+      state.qrCollapsed = !state.qrCollapsed;
+      els.qrPanelBody.classList.toggle('hidden', state.qrCollapsed);
+      els.toggleQrCollapseBtn.textContent = state.qrCollapsed ? 'QRを表示' : '折りたたむ';
+    });
+    els.enlargeQrBtn.addEventListener('click', () => els.qrModal.classList.remove('hidden'));
+    els.qrModalCloseBtn.addEventListener('click', () => els.qrModal.classList.add('hidden'));
+    els.qrModal.addEventListener('click', (e) => { if (e.target === els.qrModal) els.qrModal.classList.add('hidden'); });
+    els.copyStudentLinkBtn.addEventListener('click', () => copyTextToClipboard(getStudentJoinUrl()));
+
+    els.toggleNamesBtn.addEventListener('click', () => {
+      state.hideNames = !state.hideNames;
+      els.toggleNamesBtn.setAttribute('aria-pressed', String(state.hideNames));
+      els.toggleNamesBtn.textContent = state.hideNames ? '名前を表示' : '名前を隠す';
+      renderTeacherGrid();
+      updateFocusModalIfOpen();
+    });
+    els.addDemoBtn.addEventListener('click', addDemoAnswer);
+    els.emptyDemoBtn.addEventListener('click', addDemoAnswer);
+    els.clearAllAnswersBtn.addEventListener('click', async () => {
+      if (state.submissions.length === 0) return;
+      await dbClearAllSubmissions();
+      closeFocusModal();
+      showToast('全員の回答を消去しました');
+    });
+
+    els.focusCloseBtn.addEventListener('click', closeFocusModal);
+    els.focusModal.addEventListener('click', (e) => { if (e.target === els.focusModal) closeFocusModal(); });
+    els.focusPrevBtn.addEventListener('click', () => {
+      const idx = state.submissions.findIndex((s) => s.studentId === state.focusedId);
+      if (idx > 0) { state.focusedId = state.submissions[idx - 1].studentId; updateFocusModalIfOpen(); }
+    });
+    els.focusNextBtn.addEventListener('click', () => {
+      const idx = state.submissions.findIndex((s) => s.studentId === state.focusedId);
+      if (idx !== -1 && idx < state.submissions.length - 1) { state.focusedId = state.submissions[idx + 1].studentId; updateFocusModalIfOpen(); }
+    });
+    els.focusDeleteBtn.addEventListener('click', () => {
+      if (!state.focusedId) return;
+      dbDeleteSubmission(state.focusedId);
+      showToast('回答を削除しました');
+    });
+
+    // 生徒ログイン（即座に画面遷移＋最新スライドを取得）
+    function loadRememberedStudent() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('clw_v2_student_profile') || 'null');
+        if (saved && saved.id) {
+          state.student.id = saved.id;
+          els.studentNameInput.value = saved.name || '';
+          els.studentNumberInput.value = saved.number || '';
+        } else {
+          state.student.id = 'stu_' + Math.random().toString(36).slice(2, 10);
+        }
+      } catch (_) {
+        state.student.id = 'stu_' + Math.random().toString(36).slice(2, 10);
+      }
+    }
+
+    let isJoining = false;
+    function handleStudentJoin() {
+      if (isJoining) return;
+      const name = (els.studentNameInput.value || '').trim();
+      const number = (els.studentNumberInput.value || '').trim();
+      if (!name) {
+        showToast('名前を入力してください');
+        els.studentNameInput.focus();
+        return;
+      }
+      isJoining = true;
+      state.student.name = name;
+      state.student.number = number;
+      state.student.joined = true;
+
+      try { localStorage.setItem('clw_v2_student_profile', JSON.stringify({ id: state.student.id, name, number })); } catch (_) {}
+
+      els.studentActiveName.textContent = name;
+      els.studentActiveNumber.textContent = number ? `（${number}）` : '';
+      els.studentLoginCard.classList.add('hidden');
+      els.studentBoardArea.classList.remove('hidden');
+
+      updateStudentOverlayUI();
+      requestAnimationFrame(() => {
+        resizeStudentCanvas();
+        refreshAllScaledIframes();
+      });
+
+      if (isFirebaseConfigured) {
+        restGetJson(`rooms/${state.roomCode}/state`, 5000)
+          .then((freshState) => {
+            if (freshState) {
+              state.roomState = freshState;
+              updateStudentOverlayUI();
+            }
+          })
+          .catch(() => {});
+      }
+
+      dbRegisterStudent(state.student.id, name, number).finally(() => { isJoining = false; });
+    }
+
+    els.studentJoinBtn.addEventListener('click', handleStudentJoin);
+    els.studentLoginForm.addEventListener('submit', (e) => { e.preventDefault(); handleStudentJoin(); });
+
+    els.studentChangeNameBtn.addEventListener('click', () => {
+      state.student.joined = false;
+      els.studentQuestionOverlay.classList.add('hidden');
+      els.studentBoardArea.classList.add('hidden');
+      els.studentLoginCard.classList.remove('hidden');
+    });
+
+    els.overlayMinimizeBtn.addEventListener('click', () => {
+      state.student.overlayMinimized = true;
+      els.overlayNewBadge.classList.add('hidden');
+      updateStudentOverlayUI();
+    });
+    els.studentPromptBanner.addEventListener('click', () => {
+      state.student.overlayMinimized = false;
+      els.overlayNewBadge.classList.add('hidden');
+      updateStudentOverlayUI();
+    });
+
+    function setStudentTool(tool) {
+      state.student.tool = tool;
+      const activeCls = 'btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 text-white';
+      const idleCls = 'btn-tool px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800';
+      els.toolPenBtn.className = tool === 'pen' ? activeCls : idleCls;
+      els.toolHighlighterBtn.className = tool === 'highlighter' ? activeCls : idleCls;
+      els.toolEraserBtn.className = tool === 'eraser' ? activeCls : idleCls;
+    }
+    els.toolPenBtn.addEventListener('click', () => setStudentTool('pen'));
+    els.toolHighlighterBtn.addEventListener('click', () => setStudentTool('highlighter'));
+    els.toolEraserBtn.addEventListener('click', () => setStudentTool('eraser'));
+
+    els.colorSwatches.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.student.color = btn.getAttribute('data-color');
+        if (state.student.tool === 'eraser') setStudentTool('pen');
+        els.colorSwatches.forEach((s) => { s.classList.remove('ring-indigo-600'); s.classList.add('ring-transparent'); });
+        btn.classList.remove('ring-transparent'); btn.classList.add('ring-indigo-600');
+      });
+    });
+
+    els.sizeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.student.size = parseFloat(btn.getAttribute('data-size')) || 4.8;
+        els.sizeBtns.forEach((b) => { b.className = 'size-btn btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800'; });
+        btn.className = 'size-btn btn-tool px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white dark:bg-indigo-600';
+      });
+    });
+
+    els.toggleBgBtn.addEventListener('click', () => {
+      const order = ['blank', 'lined', 'grid'];
+      const labels = { blank: '背景: 無地', lined: '背景: 罫線', grid: '背景: 方眼' };
+      const classes = { blank: 'board-blank', lined: 'board-lined', grid: 'board-grid' };
+      const next = order[(order.indexOf(state.student.bgMode) + 1) % order.length];
+      state.student.bgMode = next;
+      els.toggleBgBtn.textContent = labels[next];
+      els.studentCanvasWrapper.classList.remove('board-blank', 'board-lined', 'board-grid');
+      els.studentCanvasWrapper.classList.add(classes[next]);
+    });
+
+    els.studentUndoBtn.addEventListener('click', () => {
+      if (state.student.strokes.length === 0) return;
+      state.student.strokes.pop();
+      renderStudentStrokes();
+    });
+    els.studentClearBtn.addEventListener('click', () => {
+      state.student.strokes = [];
+      state.student.currentStroke = null;
+      renderStudentStrokes();
+    });
+
+    els.studentSendBtn.addEventListener('click', async () => {
+      els.studentSendBtn.disabled = true;
+      els.studentSendBtn.textContent = '送信中...';
+      try {
+        const imageData = exportStudentCanvasDataUrl();
+        const result = await dbSaveSubmission({
+          studentId: state.student.id,
+          studentName: state.student.name,
+          studentNumber: state.student.number,
+          imageData
+        });
+        if (result.ok) {
+          els.studentLastSentBadge.textContent = `✓ 送信済み（${formatTime(Date.now())}）`;
+          els.studentLastSentBadge.classList.remove('hidden');
+          showToast('回答を送信しました ✓');
+        } else if (result.code === 'HTTP_401') {
+          showToast('送信エラー (HTTP 401): 先生のFirebaseルール設定を確認してください');
+        } else if (result.code === 'HTTP_404') {
+          showToast('送信エラー (HTTP 404): データベースURLが見つかりません');
+        } else {
+          showToast('送信に失敗しました。もう一度ボタンを押してください');
+        }
+      } finally {
+        els.studentSendBtn.disabled = false;
+        els.studentSendBtn.innerHTML = '<span>📤 回答を送信</span>';
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (state.mode === 'student' && state.student.joined) resizeStudentCanvas();
+      refreshAllScaledIframes();
+    });
+
+    // ==================== 起動処理 ====================
+    function boot() {
+      try {
+        loadRememberedStudent();
+        const urlRoom = urlParams.get('room');
+        const urlMode = urlParams.get('mode');
+        if (urlRoom) state.roomCode = normalizeRoomCode(urlRoom);
+        if (urlMode === 'student') {
+          state.mode = 'student';
+          state.openedViaQr = true;
+        }
+        updateViewVisibility();
+        initBackend();
+      } catch (err) {
+        console.error('初期化エラー:', err);
+        els.bootErrorBanner.textContent = '初期化エラー: ' + (err && err.message ? err.message : String(err));
+        els.bootErrorBanner.classList.remove('hidden');
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>
